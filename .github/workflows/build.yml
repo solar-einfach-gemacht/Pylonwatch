@@ -1,0 +1,80 @@
+name: Build
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Versionsnummer (z. B. 1.0.0)'
+        required: true
+        default: '1.0.0'
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Code auschecken
+        uses: actions/checkout@v4
+
+      - name: .NET 8 einrichten
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Version bestimmen
+        id: ver
+        run: |
+          VERSION="${{ github.event.inputs.version || '1.0.0' }}"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "Baue PylonWatch Version $VERSION"
+
+      - name: Pakete bauen und verpacken
+        run: |
+          VERSION="${{ steps.ver.outputs.version }}"
+          mkdir -p dist
+
+          build_linux() {
+            RID="$1"
+            ARCHIVE="$2"
+            OUT="publish/$RID"
+            dotnet publish PylontechDeluxe.csproj -c Release -r "$RID" \
+              --self-contained true \
+              -p:PublishSingleFile=true \
+              -p:IncludeNativeLibrariesForSelfExtract=true \
+              -p:DebugType=none \
+              -p:DebugSymbols=false \
+              -p:Version="$VERSION" \
+              -o "$OUT"
+            echo "$VERSION" > "$OUT/VERSION.txt"
+            chmod +x "$OUT/PylontechDeluxe"
+            tar -czf "dist/$ARCHIVE" -C "$OUT" .
+          }
+
+          build_linux "linux-arm64" "PylonWatch-RaspberryPi-64bit.tar.gz"
+          build_linux "linux-arm"   "PylonWatch-RaspberryPi-32bit.tar.gz"
+          build_linux "linux-x64"   "PylonWatch-Linux-PC-64bit.tar.gz"
+
+          OUT_WIN="publish/win-x64"
+          dotnet publish PylontechDeluxe.csproj -c Release -r win-x64 \
+            --self-contained true \
+            -p:PublishSingleFile=true \
+            -p:IncludeNativeLibrariesForSelfExtract=true \
+            -p:DebugType=none \
+            -p:DebugSymbols=false \
+            -p:Version="$VERSION" \
+            -o "$OUT_WIN"
+          echo "$VERSION" > "$OUT_WIN/VERSION.txt"
+          (cd "$OUT_WIN" && zip -r "../../dist/PylonWatch-Windows.zip" .)
+
+          cp install.sh dist/install.sh
+          chmod +x dist/install.sh
+
+          (cd dist && sha256sum PylonWatch-*.tar.gz PylonWatch-*.zip install.sh > SHA256SUMS.txt)
+          cat dist/SHA256SUMS.txt
+
+      - name: Fertige Pakete zum Herunterladen bereitstellen
+        uses: actions/upload-artifact@v4
+        with:
+          name: PylonWatch-Release-Dateien
+          path: dist/*
