@@ -40,6 +40,23 @@ Steht oben im Tagesbericht *„Alle Akkus sind unauffällig“*, musst du gar ni
 | Raspberry Pi 2, 3, 4, 5 oder Zero 2 W | mit SD-Karte (16 GB oder mehr) und Netzteil |
 | Heimnetz (LAN oder WLAN) | |
 
+## Konsolen-Kabel selbst anschließen (z. B. mit Innomaker USB-RS232)
+
+Wenn du statt eines fertigen Konsolen-Kabels ein normales Netzwerkkabel (Patchkabel) abschneidest und an einen **Innomaker USB-RS232-Adapter** mit Schraubklemme anschließt, werden nur drei Adern benötigt.
+
+**Wichtig:** Die kleine **Jumper-Brücke** oben neben der `RX`-Klemme muss **gezogen** werden, sonst funktioniert die Verbindung nicht!
+
+| Klemme am Adapter (von oben) | Signal | RJ45-Pin (Pylontech) | Farbe bei T568B *(Standard-Patchkabel)* | Farbe bei T568A |
+|---|---|---|---|---|
+| **1. Klemme (oben)** | `RX` | Pin 7 | **Braun-Weiß** | Braun-Weiß |
+| **2. Klemme** | `TX` | Pin 6 | **Grün** | Orange |
+| **3. Klemme** | `GND` | Pin 8 | **Braun** | Braun |
+| **4. & 5. Klemme** | – | – | *bleiben frei* | *bleiben frei* |
+
+![Innomaker USB-RS232 Adapter](docs/innomaker-adapter.jpg)
+
+![Verdrahtung und gezogene Brücke am Innomaker Adapter](docs/innomaker-verdrahtung.jpg)
+
 ## Schnellstart auf dem Raspberry Pi
 
 1. Raspberry Pi mit **Raspberry Pi OS Lite** einrichten und per SSH verbinden. Eine Schritt-für-Schritt-Anleitung steht in der
