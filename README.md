@@ -21,6 +21,15 @@ Es läuft am besten dauerhaft auf einem Raspberry Pi.
 - **Auswertungsseite mit Grafiken:** Übersicht über alle Akkus und Tage, Verlauf, einzelne Zellen, Ladeende, Ladestand-Streuung, Monate.
 - Läuft ohne Internet und ohne Cloud. Alle Daten bleiben bei dir.
 
+## Worauf muss ich im Alltag eigentlich achten?
+
+Du musst nicht jeden Tag alle Kurven studieren. Für die Praxis reichen zwei einfache Blicke:
+
+1. **Zelldrift am Ladeende (unter 30 mV):** Entscheidend ist der Unterschied zwischen der höchsten und der niedrigsten Zelle, wenn der Akku voll ist. Bleibt der Wert unter ca. **30 mV**, ist alles im grünen Bereich.
+2. **Einzelzellen im Blick behalten:** Reißt immer wieder **dieselbe Zelle** nach oben (oder unten) aus? PylonWatch prüft das automatisch im Hintergrund, zeigt es im Reiter **Akku-Detail** im Vergleich zu früheren Messungen und meldet dauerhafte Ausreißer im Tages- und Monatsbericht.
+
+Steht oben im Tagesbericht *„Alle Akkus sind unauffällig“*, musst du gar nichts tun.
+
 ## Was brauchst du?
 
 | Was | Hinweis |
@@ -36,7 +45,7 @@ Es läuft am besten dauerhaft auf einem Raspberry Pi.
 1. Raspberry Pi mit **Raspberry Pi OS Lite** einrichten und per SSH verbinden. Eine Schritt-für-Schritt-Anleitung steht in der
    [**ANLEITUNG**](docs/ANLEITUNG.md).
 2. Diesen **einen Befehl** im Terminal des Pi eingeben. Er lädt das passende Programm herunter, installiert es und richtet den Autostart ein:
-   ```
+   ```bash
    curl -fsSL [https://github.com/solar-einfach-gemacht/PylonWatch/releases/latest/download/install.sh](https://github.com/solar-einfach-gemacht/PylonWatch/releases/latest/download/install.sh) | bash
    ```
 3. Im Browser **http://IP-Adresse-des-Pi:5000** öffnen, die USB-Adapter den Gruppen zuordnen. Fertig.
