@@ -67,7 +67,7 @@ trotzdem sicher weitermachst, steht in [**PROBLEME**](docs/PROBLEME.md#warnung-b
 | [**EINSTELLUNGEN**](docs/EINSTELLUNGEN.md) | Jede Einstellung im Dashboard erklärt, mit empfohlenen Werten |
 | [**WERTE-VERSTEHEN**](docs/WERTE-VERSTEHEN.md) | Was bedeuten Zelldifferenz, Score, Ladeende, Berichte? Was tun bei Auffälligkeiten? |
 | [**PROBLEME**](docs/PROBLEME.md) | Fehlerbehebung und häufige Fragen |
-| [BEWERTUNG](BEWERTUNG.md) | Kurzfassung der Bewertungsregeln |
+| [BEWERTUNG](docs/BEWERTUNG.md) | Kurzfassung der Bewertungsregeln |
 | [FÜR ENTWICKLER](docs/FUER-ENTWICKLER.md) | Selbst bauen, Aufbau des Projekts, Release erstellen |
 
 ## Haftung und Hinweise
