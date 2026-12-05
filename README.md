@@ -34,7 +34,7 @@ Es läuft am besten dauerhaft auf einem Raspberry Pi.
 ## Schnellstart auf dem Raspberry Pi
 
 1. Raspberry Pi mit **Raspberry Pi OS Lite** einrichten und per SSH verbinden. Eine Schritt-für-Schritt-Anleitung steht in der
-   [**ANLEITUNG**](main/ANLEITUNG.md).
+   [**ANLEITUNG**](docs/ANLEITUNG.md).
 2. Diesen **einen Befehl** im Terminal des Pi eingeben. Er lädt das passende Programm herunter, installiert es und richtet den Autostart ein:
    ```
    curl -fsSL [https://github.com/solar-einfach-gemacht/PylonWatch/releases/latest/download/install.sh](https://github.com/solar-einfach-gemacht/PylonWatch/releases/latest/download/install.sh) | bash
@@ -63,7 +63,7 @@ trotzdem sicher weitermachst, steht in [**PROBLEME**](docs/PROBLEME.md#warnung-b
 
 | Datei | Inhalt |
 |---|---|
-| [**ANLEITUNG**](main/ANLEITUNG.md) | Von null bis zum laufenden System, Schritt für Schritt für Einsteiger |
+| [**ANLEITUNG**](docs/ANLEITUNG.md) | Von null bis zum laufenden System, Schritt für Schritt für Einsteiger |
 | [**EINSTELLUNGEN**](docs/EINSTELLUNGEN.md) | Jede Einstellung im Dashboard erklärt, mit empfohlenen Werten |
 | [**WERTE-VERSTEHEN**](docs/WERTE-VERSTEHEN.md) | Was bedeuten Zelldifferenz, Score, Ladeende, Berichte? Was tun bei Auffälligkeiten? |
 | [**PROBLEME**](docs/PROBLEME.md) | Fehlerbehebung und häufige Fragen |
