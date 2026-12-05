@@ -34,7 +34,7 @@ Es läuft am besten dauerhaft auf einem Raspberry Pi.
 ## Schnellstart auf dem Raspberry Pi
 
 1. Raspberry Pi mit **Raspberry Pi OS Lite** einrichten und per SSH verbinden. Eine Schritt-für-Schritt-Anleitung steht in der
-   [**ANLEITUNG**](docs/ANLEITUNG.md).
+   [**ANLEITUNG**](main/ANLEITUNG.md).
 2. Diesen **einen Befehl** im Terminal des Pi eingeben. Er lädt das passende Programm herunter, installiert es und richtet den Autostart ein:
    ```
    curl -fsSL [https://github.com/solar-einfach-gemacht/PylonWatch/releases/latest/download/install.sh](https://github.com/solar-einfach-gemacht/PylonWatch/releases/latest/download/install.sh) | bash
