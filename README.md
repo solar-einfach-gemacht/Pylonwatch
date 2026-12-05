@@ -63,7 +63,7 @@ trotzdem sicher weitermachst, steht in [**PROBLEME**](docs/PROBLEME.md#warnung-b
 
 | Datei | Inhalt |
 |---|---|
-| [**ANLEITUNG**](docs/ANLEITUNG.md) | Von null bis zum laufenden System, Schritt für Schritt für Einsteiger |
+| [**ANLEITUNG**](main/ANLEITUNG.md) | Von null bis zum laufenden System, Schritt für Schritt für Einsteiger |
 | [**EINSTELLUNGEN**](docs/EINSTELLUNGEN.md) | Jede Einstellung im Dashboard erklärt, mit empfohlenen Werten |
 | [**WERTE-VERSTEHEN**](docs/WERTE-VERSTEHEN.md) | Was bedeuten Zelldifferenz, Score, Ladeende, Berichte? Was tun bei Auffälligkeiten? |
 | [**PROBLEME**](docs/PROBLEME.md) | Fehlerbehebung und häufige Fragen |
