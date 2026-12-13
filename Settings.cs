@@ -42,7 +42,6 @@ namespace PylontechDeluxe
         public int ModbusCellDivisor { get; set; } = 100;    // Zellspannungs-Register: 100 = 10-mV-Schritte (Standard), 1000 = mV (nur nach Eingriff am Cerbo)
 
         // --- Cerbo per MQTT (millivoltgenau: z. B. 3,276 V) ---
-        // Am Cerbo einschalten: Einstellungen -> Dienste -> MQTT (Klartext im LAN). Die Portal-ID steht unter Einstellungen -> VRM-Onlineportal.
         public string MqttHost { get; set; } = "";
         public int MqttPort { get; set; } = 1883;
         public string MqttPortalId { get; set; } = "";
@@ -53,52 +52,49 @@ namespace PylontechDeluxe
         public int CerboRecordSeconds { get; set; } = 60;
         public int SampleIntervalMinutes { get; set; } = 5;
 
-        // Pro Durchgang durch ein SOC-Fenster höchstens so lange aufzeichnen. Danach Pause, bis der SOC das Fenster verlässt
-        // oder ein neuer Kalendertag beginnt (so gibt es pro Tag mindestens einen Durchgang).
-        // 0 = nie umschalten (dauerhaft im normalen Takt messen, solange der SOC im Fenster liegt)
         public int WindowMaxMinutes { get; set; } = 120;
-        // Steht ein Akku auf 100 % SOC (Ladeende): nach so vielen Minuten bei 100 % nicht mehr aufzeichnen
-        // 0 = bei 100 % nicht umschalten
         public int FullMaxMinutes { get; set; } = 20;
-        // Danach (bis der SOC das Fenster verlässt oder ein neuer Tag beginnt) nur noch in diesem langsamen Takt messen.
-        // So bleibt das Balancing nachvollziehbar, ohne die RS232-Leitung zu belasten. 0 = gar nicht mehr messen.
         public int SlowSampleMinutes { get; set; } = 30;
+
+        // --- Optional: Drift-Fokus-Modus (Zelldrift-Studie im mittleren SOC-Bereich, BMS-schonend) ---
+        public bool DriftFocusEnabled { get; set; } = false;
+        public int DriftFocusMinSoc { get; set; } = 10;
+        public int DriftFocusMaxSoc { get; set; } = 90;
+        public double DriftFocusDeltaMv { get; set; } = 10;
+        public int DriftFocusIntervalSeconds { get; set; } = 60;
+        public int DriftFocusMaxMinutes { get; set; } = 120;
 
         // --- Bewertung ---
         public int HighSocThreshold { get; set; } = 96;
         public double DeltaWarnMv { get; set; } = 30;
         public double DeltaAlarmMv { get; set; } = 80;
-        public double TempInfoC { get; set; } = 40;      // darüber: nur Hinweis (außerhalb des optimalen Bereichs)
+        public double TempInfoC { get; set; } = 40;
         public double TempWarnC { get; set; } = 45;
-        public double TempAlarmC { get; set; } = 50;     // Herstellergrenze, darüber schaltet der Akku ab
-        public double ColdWarnC { get; set; } = 5;       // beim Laden darunter: Warnung
-        public double ColdAlarmC { get; set; } = 0;      // beim Laden darunter: Alarm (Laden unter 0 °C schädigt die Zellen)
+        public double TempAlarmC { get; set; } = 50;
+        public double ColdWarnC { get; set; } = 5;
+        public double ColdAlarmC { get; set; } = 0;
 
-        // Ab so vielen Tagen ohne Ladeende (SOC >= HighSocThreshold) gilt "lange Teilladung"
         public int LongPartialChargeDays { get; set; } = 7;
-        // In den ersten Tagen der Aufzeichnung beeinflussen die vorläufigen Regeln (Trend, Einzelzelle) den Score noch nicht
         public int TrendPreliminaryDays { get; set; } = 28;
-        // Deine Praxisempfehlung für die Ladeende-Spannung (Infokarte, ohne Einfluss auf den Score)
         public double ChargeEndRecommendV { get; set; } = 52.2;
 
         // --- Speicherort (nur in der Datei änderbar). Leer = Ordner "data" neben dem Programm ---
         public string DataDir { get; set; } = "";
 
         // --- E-Mail-Benachrichtigung (SMTP, für jeden Anbieter) ---
-        public string MailProvider { get; set; } = "";          // nur für die Auswahlliste im Dashboard
-        public string MailHost { get; set; } = "";              // leer = E-Mail aus
+        public string MailProvider { get; set; } = "";
+        public string MailHost { get; set; } = "";
         public int MailPort { get; set; } = 587;
-        public string MailSecurity { get; set; } = "StartTls";  // "Ssl" (Port 465) | "StartTls" (Port 587)
+        public string MailSecurity { get; set; } = "StartTls";
         public string MailUser { get; set; } = "";
         public string MailPassword { get; set; } = "";
-        public string MailFrom { get; set; } = "";              // leer = Benutzername
-        public string MailTo { get; set; } = "";                // mehrere Empfänger mit Komma
-        public bool MailSendDaily { get; set; } = true;         // Tagesbericht per Mail
-        public bool MailSendAlarms { get; set; } = true;        // Alarme sofort per Mail
-        public bool MailAttachReport { get; set; } = false;     // Tagesbericht zusätzlich als Anhang
-        public bool MailSendMonthly { get; set; } = true;       // Monatsbericht am 1. des Monats (ab MailDailyHour)
-        public int MailDailyHour { get; set; } = 7;             // Tagesbericht ab dieser Uhrzeit senden
-        // SHA-256-Fingerabdruck eines Server-Zertifikats, dem der Anwender ausdrücklich vertraut (für den Fall, dass dieses Gerät das Zertifikat nicht prüfen kann)
+        public string MailFrom { get; set; } = "";
+        public string MailTo { get; set; } = "";
+        public bool MailSendDaily { get; set; } = true;
+        public bool MailSendAlarms { get; set; } = true;
+        public bool MailAttachReport { get; set; } = false;
+        public bool MailSendMonthly { get; set; } = true;
+        public int MailDailyHour { get; set; } = 7;
         public string MailTrustedCertSha256 { get; set; } = "";
 
         // --- Optional: Telegram ---
@@ -127,7 +123,6 @@ namespace PylontechDeluxe
 
         public bool InSocWindow(int soc) { return Windows().Any(x => soc >= x[0] && soc <= x[1]); }
 
-        /// <summary>Index des Fensters, in dem der SOC liegt (-1 = keines).</summary>
         public int WindowIndexOf(int soc)
         {
             var w = Windows();
@@ -135,7 +130,6 @@ namespace PylontechDeluxe
             return -1;
         }
 
-        /// <summary>Liegt der SOC im Fenster Nr. idx (mit optionaler Toleranz in Prozentpunkten)?</summary>
         public bool InWindow(int idx, int soc, int margin)
         {
             var w = Windows();
@@ -181,6 +175,9 @@ namespace PylontechDeluxe
             if (SampleIntervalMinutes < 1) SampleIntervalMinutes = 1;
             if (WebPort < 1 || WebPort > 65535) WebPort = 5000;
             if (PollMode != "Smart" && PollMode != "Live") PollMode = "Smart";
+            if (DriftFocusIntervalSeconds < 30) DriftFocusIntervalSeconds = 60;
+            if (DriftFocusMaxMinutes < 10) DriftFocusMaxMinutes = 120;
+            if (DriftFocusDeltaMv < 3) DriftFocusDeltaMv = 10;
         }
 
         public void Save()
@@ -205,6 +202,11 @@ namespace PylontechDeluxe
             if (n.WindowMaxMinutes != 0 && (n.WindowMaxMinutes < 10 || n.WindowMaxMinutes > 600)) return "Pro Messfenster: 0 (nie umschalten) oder 10 bis 600 Minuten.";
             if (n.FullMaxMinutes != 0 && (n.FullMaxMinutes < 5 || n.FullMaxMinutes > 240)) return "Bei SOC 100 %: 0 (nie umschalten) oder 5 bis 240 Minuten.";
             if (n.SlowSampleMinutes != 0 && (n.SlowSampleMinutes < 10 || n.SlowSampleMinutes > 240)) return "Langsamer Takt: 0 (aus) oder 10 bis 240 Minuten.";
+            if (n.DriftFocusMinSoc < 0 || n.DriftFocusMinSoc > 95 || n.DriftFocusMaxSoc <= n.DriftFocusMinSoc || n.DriftFocusMaxSoc > 100)
+                return "Drift-Fokus SOC-Bereich ungültig (z. B. 10 bis 90 %).";
+            if (n.DriftFocusDeltaMv < 3 || n.DriftFocusDeltaMv > 100) return "Drift-Fokus Schwelle: 3 bis 100 mV.";
+            if (n.DriftFocusIntervalSeconds < 30 || n.DriftFocusIntervalSeconds > 600) return "Drift-Fokus Intervall: 30 bis 600 Sekunden (zum Schutz des BMS).";
+            if (n.DriftFocusMaxMinutes < 10 || n.DriftFocusMaxMinutes > 480) return "Drift-Fokus Zeit-Deckel: 10 bis 480 Minuten.";
             if (n.SocSource != "Rs232" && n.SocSource != "Modbus" && n.SocSource != "Mqtt") return "SOC-Quelle ungültig.";
             if (n.CerboRecord != "Off" && n.CerboRecord != "Mqtt" && n.CerboRecord != "Modbus") return "Aufzeichnungsart ungültig.";
             if ((n.SocSource == "Modbus" || n.CerboRecord == "Modbus") && string.IsNullOrWhiteSpace(n.ModbusHost)) return "Bitte die IP-Adresse des Cerbo GX (Modbus) eintragen.";
@@ -246,6 +248,12 @@ namespace PylontechDeluxe
             WindowMaxMinutes = n.WindowMaxMinutes;
             FullMaxMinutes = n.FullMaxMinutes;
             SlowSampleMinutes = n.SlowSampleMinutes;
+            DriftFocusEnabled = n.DriftFocusEnabled;
+            DriftFocusMinSoc = n.DriftFocusMinSoc;
+            DriftFocusMaxSoc = n.DriftFocusMaxSoc;
+            DriftFocusDeltaMv = n.DriftFocusDeltaMv;
+            DriftFocusIntervalSeconds = n.DriftFocusIntervalSeconds;
+            DriftFocusMaxMinutes = n.DriftFocusMaxMinutes;
             SocSource = n.SocSource;
             ModbusHost = (n.ModbusHost ?? "").Trim();
             ModbusPort = n.ModbusPort;
@@ -273,7 +281,7 @@ namespace PylontechDeluxe
             MailPort = n.MailPort;
             MailSecurity = n.MailSecurity;
             MailUser = (n.MailUser ?? "").Trim();
-            if (n.MailPassword != "********") MailPassword = n.MailPassword ?? "";   // "********" = unverändert lassen
+            if (n.MailPassword != "********") MailPassword = n.MailPassword ?? "";
             MailFrom = (n.MailFrom ?? "").Trim();
             MailTo = (n.MailTo ?? "").Trim();
             MailSendDaily = n.MailSendDaily;
@@ -283,7 +291,7 @@ namespace PylontechDeluxe
             MailDailyHour = n.MailDailyHour;
             MailTrustedCertSha256 = (n.MailTrustedCertSha256 ?? "").Replace(":", "").Replace(" ", "").Trim();
             TelegramChatId = (n.TelegramChatId ?? "").Trim();
-            if (n.TelegramBotToken != "********") TelegramBotToken = (n.TelegramBotToken ?? "").Trim(); // "********" = unverändert lassen
+            if (n.TelegramBotToken != "********") TelegramBotToken = (n.TelegramBotToken ?? "").Trim();
             Save();
             return null;
         }
