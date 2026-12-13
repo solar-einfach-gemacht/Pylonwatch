@@ -37,17 +37,17 @@ namespace PylontechDeluxe
             _tid++;
             byte[] req = new byte[]
             {
-                (byte)(_tid >> 8), (byte)(_tid & 0xFF),   // Transaction-ID
-                0x00, 0x00,                                // Protokoll-ID
-                0x00, 0x06,                                // Länge
+                (byte)(_tid >> 8), (byte)(_tid & 0xFF),
+                0x00, 0x00,
+                0x00, 0x06,
                 unitId,
-                0x03,                                      // Funktion: Holding Register lesen
+                0x03,
                 (byte)(address >> 8), (byte)(address & 0xFF),
                 (byte)(count >> 8), (byte)(count & 0xFF)
             };
             _stream.Write(req, 0, req.Length);
 
-            byte[] head = ReadExact(9); // MBAP (7) + Funktion + Byteanzahl/Fehlercode
+            byte[] head = ReadExact(9);
             if ((head[7] & 0x80) != 0) throw new ModbusException(head[8]);
             int bytes = head[8];
             byte[] data = ReadExact(bytes);
@@ -80,22 +80,24 @@ namespace PylontechDeluxe
         }
     }
 
-    /// <summary>Liest den SOC vom Cerbo GX, der die Messfenster auslöst (Modbus oder MQTT).</summary>
+    /// <summary>Liest den SOC (und für den Drift-Fokus-Modus auch die System-Zelldifferenz) vom Cerbo GX.</summary>
     public static class SystemSocReader
     {
         public static double? Value;
+        public static double? LastDeltaMv;
         public static DateTime Time = DateTime.MinValue;
         public static string Error = "";
         private static DateTime _last = DateTime.MinValue;
         private static string _printed = "";
 
-        // "Ausgefallen" = noch nie gelesen oder seit über 5 Minuten kein Wert
         public static bool Failing { get { return !Value.HasValue || (DateTime.Now - Time).TotalMinutes > 5; } }
-
-        // Zeitpunkt des Programmstarts bzw. der letzten Änderung der Einstellungen
         public static DateTime ResetTime = DateTime.Now;
 
-        public static void Reset() { Value = null; Time = DateTime.MinValue; Error = ""; _last = DateTime.MinValue; _printed = ""; ResetTime = DateTime.Now; }
+        public static void Reset()
+        {
+            Value = null; LastDeltaMv = null; Time = DateTime.MinValue;
+            Error = ""; _last = DateTime.MinValue; _printed = ""; ResetTime = DateTime.Now;
+        }
 
         public static bool TryRead(out double soc, out string error)
         {
@@ -108,6 +110,7 @@ namespace PylontechDeluxe
                 var d = CerboMqtt.GetData();
                 if (d == null || !d.Soc.HasValue) { error = "Noch keine MQTT-Daten vom Cerbo (" + CerboMqtt.Status + ")"; return false; }
                 soc = d.Soc.Value;
+                LastDeltaMv = d.DeltaMv;
                 if (soc < 0 || soc > 100) { error = "Unplausibler SOC-Wert " + soc.ToString("F1"); return false; }
                 return true;
             }
@@ -120,6 +123,14 @@ namespace PylontechDeluxe
                 if (r[0] == 0xFFFF) { error = "Cerbo meldet keinen SOC (ungültiger Wert)"; return false; }
                 soc = r[0] / c.ModbusSocDivisor;
                 if (soc < 0 || soc > 100) { error = "Unplausibler SOC-Wert " + soc.ToString("F1") + " (Skalierung prüfen)"; return false; }
+
+                // Bei aktivem Drift-Fokus-Modus Zelldifferenz ohne RS232-Last vom Cerbo mitlesen
+                if (c.DriftFocusEnabled)
+                {
+                    string ignoreErr;
+                    var cd = CerboModbus.Read(out ignoreErr);
+                    if (cd != null) LastDeltaMv = cd.DeltaMv;
+                }
                 return true;
             }
             catch (Exception ex)
@@ -131,7 +142,6 @@ namespace PylontechDeluxe
 
         public static void UpdateIfDue()
         {
-            // Solange noch kein Wert vorliegt (Start, geänderte Einstellungen), schnell nachfragen, danach im eingestellten Takt
             if ((DateTime.Now - _last).TotalSeconds < (Value.HasValue ? Settings.Current.ModbusPollSeconds : 4)) return;
             _last = DateTime.Now;
             double s; string e;
