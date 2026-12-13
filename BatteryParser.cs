@@ -10,14 +10,14 @@ namespace PylontechDeluxe
         {
             List<Battery> list = new List<Battery>();
             string[] lines = rawData.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
-            
+
             Dictionary<string, int> colMap = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
 
             foreach (string line in lines)
             {
                 string trimmed = line.Trim();
                 string[] parts = trimmed.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
-                
+
                 if (parts.Length < 5) continue;
 
                 // 1. Header-Zeile robust erkennen: irgendwo "Power" UND "Volt" enthalten
@@ -37,7 +37,6 @@ namespace PylontechDeluxe
                 {
                     try
                     {
-                        // KORREKTUR: Das +1 wurde hier entfernt, damit die Spalten exakt übereinstimmen
                         string Get(string key) => colMap.ContainsKey(key) && colMap[key] < parts.Length ? parts[colMap[key]] : "0";
                         string GetStr(string key) => colMap.ContainsKey(key) && colMap[key] < parts.Length ? parts[colMap[key]] : "Normal";
 
@@ -75,9 +74,12 @@ namespace PylontechDeluxe
         {
             string pattern = @"^(?<cell>\d{1,2})\s+(?<volt>\d{4})";
             string[] lines = rawData.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
-            foreach(string line in lines)
+            int balMask = 0;
+
+            foreach (string line in lines)
             {
-                Match m = Regex.Match(line.Trim(), pattern);
+                string trimmed = line.Trim();
+                Match m = Regex.Match(trimmed, pattern);
                 if (m.Success)
                 {
                     int cellId = int.Parse(m.Groups["cell"].Value);
@@ -85,8 +87,23 @@ namespace PylontechDeluxe
                     bat.Cells[cellId] = cellVolt;
                     if (cellVolt < bat.CellMin) bat.CellMin = cellVolt;
                     if (cellVolt > bat.CellMax) bat.CellMax = cellVolt;
+
+                    // BAL-Flag am Zeilenende erkennen (Pylontech liefert 'Y' bei aktivem Balancing, 'N' sonst)
+                    bool isBal = false;
+                    string[] parts = trimmed.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+                    if (parts.Length >= 5)
+                    {
+                        string last = parts[parts.Length - 1];
+                        if (last.Equals("Y", StringComparison.OrdinalIgnoreCase) || last.Equals("Yes", StringComparison.OrdinalIgnoreCase))
+                            isBal = true;
+                        else if (parts.Length >= 6 && (parts[parts.Length - 2].Equals("Y", StringComparison.OrdinalIgnoreCase) || parts[parts.Length - 2].Equals("Yes", StringComparison.OrdinalIgnoreCase)))
+                            isBal = true;
+                    }
+                    bat.CellBalancing[cellId] = isBal;
+                    if (isBal && cellId >= 0 && cellId < 16) balMask |= (1 << cellId);
                 }
             }
+            bat.BalancingMask = balMask;
             if (bat.Cells.Count > 0) bat.CellDelta = Math.Round((bat.CellMax - bat.CellMin) * 1000, 0);
         }
 
