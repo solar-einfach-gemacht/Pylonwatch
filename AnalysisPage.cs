@@ -32,8 +32,19 @@ namespace PylontechDeluxe
   .mtab { border-collapse: separate; border-spacing: 3px; font-size: 13px; }
   .mtab th { font-size: 11px; color: #7f8c8d; text-transform: uppercase; padding: 4px 8px; }
   .mtab td { padding: 5px 10px; text-align: center; border-radius: 4px; min-width: 38px; }
+  .dtab { width:100%; border-collapse: collapse; font-size: 13px; }
+  .dtab th { text-align:left; font-size: 11px; color: #7f8c8d; text-transform: uppercase; padding: 7px 8px; border-bottom: 2px solid #e2e8f0; white-space: nowrap; }
+  .dtab td { padding: 7px 8px; border-bottom: 1px solid #eef2f5; vertical-align: top; }
+  .dtab tr.click { cursor: pointer; }
+  .dtab tr.click:hover { background: #f0f7ff; }
+  .kpi-grid { display:grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin: 12px 0 16px 0; }
+  .kpi { background:#f8fafc; border:1px solid #e2e8f0; border-radius:10px; padding:12px 14px; }
+  .kpi-l { font-size:11px; text-transform:uppercase; font-weight:700; color:var(--muted); }
+  .kpi-v { font-size:22px; font-weight:800; color:var(--text); margin-top:4px; }
+  .kpi-s { font-size:11.5px; color:var(--muted); margin-top:2px; }
   pre { background:#f1f5f9; padding:14px; border-radius:10px; overflow-x:auto; font-size:12.5px; line-height:1.45; }
   .pill { display:inline-block; padding:2px 8px; border-radius:6px; color:#fff; font-weight:700; font-size:12px; }
+  .btn-link { display:inline-block; padding:7px 12px; border-radius:8px; border:1px solid var(--primary); color:var(--primary); font-weight:700; font-size:13px; text-decoration:none; background:#fff; cursor:pointer; }
   @media print { .tabs, .ctl, .top a { display:none; } body { background:#fff; padding:0; } .card { box-shadow:none; border:1px solid #ddd; } }
 </style>
 </head>
@@ -45,7 +56,18 @@ namespace PylontechDeluxe
 </div>
 
 <script>
-const TABS = [['heat','&Uuml;bersicht'],['trend','Verlauf'],['cells','Akku-Detail'],['charge','Ladeende'],['soc','SOC-Streuung'],['cerbo','Tagesverlauf (Cerbo)'],['months','Monate'],['reports','Berichte']];
+const TABS = [
+  ['heat','&Uuml;bersicht'],
+  ['trend','Verlauf'],
+  ['cells','Akku-Detail'],
+  ['charge','Ladeende'],
+  ['balancing','Balancing'],
+  ['drift','Drift-Studie'],
+  ['soc','SOC-Streuung'],
+  ['cerbo','Tagesverlauf (Cerbo)'],
+  ['months','Monate'],
+  ['reports','Berichte']
+];
 let cfg = { DeltaWarnMv: 30, DeltaAlarmMv: 80, ChargeEndRecommendV: 52.2, HighSocThreshold: 96 };
 let sums = null;
 let current = 'heat';
@@ -66,7 +88,7 @@ function dateStr(d) { return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-'
 function empty(t) { return '<div class="muted" style="padding:14px 0;">' + t + '</div>'; }
 
 // ---------------------------------------------------------------------------
-// Liniendiagramm als SVG. series: [{name,color,dash,points:[[x,y],...]}]; xKind: 'day' oder 'time'
+// Liniendiagramm als SVG
 // ---------------------------------------------------------------------------
 function lineChart(o) {
   const W = 900, H = o.height || 240, pl = 52, pr = 12, pt = 10, pb = 26;
@@ -118,6 +140,51 @@ function lineChart(o) {
   return '<div class="scroll">' + svg + '</div>' + leg;
 }
 
+// ---------------------------------------------------------------------------
+// Punktdiagramm als SVG (z. B. Zelldifferenz über SOC)
+// ---------------------------------------------------------------------------
+function scatterChart(o) {
+  const W = 900, H = o.height || 260, pl = 52, pr = 16, pt = 12, pb = 30;
+  let xmin = o.xMin !== undefined ? o.xMin : Infinity, xmax = o.xMax !== undefined ? o.xMax : -Infinity;
+  let ymin = o.yMin !== undefined ? o.yMin : Infinity, ymax = o.yMax !== undefined ? o.yMax : -Infinity;
+  let any = false;
+  o.series.forEach(s => s.points.forEach(p => {
+    any = true;
+    if(o.xMin === undefined && p[0] < xmin) xmin = p[0];
+    if(o.xMax === undefined && p[0] > xmax) xmax = p[0];
+    if(o.yMin === undefined && p[1] < ymin) ymin = p[1];
+    if(o.yMax === undefined && p[1] > ymax) ymax = p[1];
+  }));
+  if(!any) return empty('Keine Datenpunkte vorhanden.');
+  if(xmax <= xmin) { xmin = Math.max(0, xmin - 5); xmax = Math.min(100, xmax + 5); }
+  if(o.yMax === undefined) ymax = Math.max(15, Math.ceil(ymax / 5) * 5 + 5);
+  const x = v => pl + (v - xmin) / (xmax - xmin) * (W - pl - pr);
+  const y = v => pt + (H - pt - pb) * (1 - (v - ymin) / (ymax - ymin));
+  let svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" style="width:100%;height:auto;min-width:560px;background:#f8fafc;border-radius:10px;border:1px solid #e2e8f0;">';
+  for(let k = 0; k <= 4; k++) {
+    const v = ymin + (ymax - ymin) * k / 4;
+    svg += '<line x1="' + pl + '" x2="' + (W - pr) + '" y1="' + y(v) + '" y2="' + y(v) + '" stroke="#e2e8f0"/><text x="' + (pl - 6) + '" y="' + (y(v) + 4) + '" font-size="11" text-anchor="end" fill="#7f8c8d">' + v.toFixed(0) + '</text>';
+  }
+  for(let k = 0; k <= 5; k++) {
+    const v = xmin + (xmax - xmin) * k / 5;
+    svg += '<line x1="' + x(v) + '" x2="' + x(v) + '" y1="' + pt + '" y2="' + (H - pb) + '" stroke="#eef2f5"/><text x="' + x(v) + '" y="' + (H - 8) + '" font-size="11" text-anchor="middle" fill="#7f8c8d">' + v.toFixed(0) + ' %</text>';
+  }
+  (o.hlines || []).forEach(h => {
+    if(h.y >= ymin && h.y <= ymax)
+      svg += '<line x1="' + pl + '" x2="' + (W - pr) + '" y1="' + y(h.y) + '" y2="' + y(h.y) + '" stroke="' + h.color + '" stroke-dasharray="6 4" stroke-width="1.5"/><text x="' + (W - pr - 4) + '" y="' + (y(h.y) - 4) + '" font-size="11" text-anchor="end" fill="' + h.color + '">' + h.label + '</text>';
+  });
+  o.series.forEach(s => {
+    s.points.forEach(p => {
+      svg += '<circle cx="' + x(p[0]).toFixed(1) + '" cy="' + y(p[1]).toFixed(1) + '" r="3.4" fill="' + s.color + '" fill-opacity="0.78"><title>' + (p[2] || (s.name + ': ' + p[0] + ' % / ' + p[1] + ' mV')) + '</title></circle>';
+    });
+  });
+  svg += '</svg>';
+  let leg = '<div class="legend">';
+  o.series.forEach(s => { leg += '<span><i style="background:' + s.color + ';height:9px;width:9px;border-radius:50%"></i>' + s.name + ' (' + s.points.length + ')</span>'; });
+  leg += '</div>';
+  return '<div class="scroll">' + svg + '</div>' + leg;
+}
+
 function deltaColor(v) {
   if(v === null || v === undefined) return '#e5e9ec';
   const w = cfg.DeltaWarnMv, a = cfg.DeltaAlarmMv;
@@ -163,7 +230,7 @@ function heatmapHtml(data, days, metric) {
   svg += '</svg>';
   const w = cfg.DeltaWarnMv, a = cfg.DeltaAlarmMv;
   const leg = '<div class="legend">' +
-    [['#2ecc71', 'bis ' + Math.round(w / 2) + ' mV'], ['#9bd97a', 'bis ' + w + ' mV (normal)'], ['#f1c40f', 'auffällig'], ['#e67e22', 'deutlich'], ['#e74c3c', 'ab ' + a + ' mV (Alarm)'], ['#e5e9ec', 'keine Daten / kein Ladeende']]
+    [['#2ecc71', 'bis ' + Math.round(w / 2) + ' mV'], ['#9bd97a', 'bis ' + w + ' mV (normal)'], ['#f1c40f', 'auff&auml;llig'], ['#e67e22', 'deutlich'], ['#e74c3c', 'ab ' + a + ' mV (Alarm)'], ['#e5e9ec', 'keine Daten / kein Ladeende']]
       .map(p => '<span><i style="background:' + p[0] + ';height:12px;width:12px"></i>' + p[1] + '</span>').join('') + '</div>';
   return '<div class="scroll">' + svg + '</div>' + leg;
 }
@@ -275,7 +342,6 @@ function chargeHtml(data) {
   const vpts = dates.map(d => { const vs = byDate[d].filter(s => s.VoltHighSocMax > 0).map(s => s.VoltHighSocMax); return [dayMs(d), vs.length ? median(vs) : null]; });
   const chart = lineChart({ xKind: 'day', height: 240, series: [{ name: 'H&ouml;chste Packspannung am Ladeende', color: '#3498db', points: vpts }],
     hlines: [{ y: cfg.ChargeEndRecommendV, color: '#27ae60', label: 'deine Empfehlung ' + cfg.ChargeEndRecommendV + ' V' }] });
-  // Streifen: Ladeende erreicht ja/nein
   const cw = Math.max(6, Math.min(22, Math.floor(860 / dates.length))), W = 40 + dates.length * cw;
   let strip = '<svg width="' + W + '" height="46" style="font-family:inherit">';
   let since = 0, maxGap = 0;
@@ -295,7 +361,208 @@ function viewCharge() {
 }
 
 // ---------------------------------------------------------------------------
-// Ansicht 5: SOC-Streuung je Gruppe
+// Ansicht 5: Balancing-Analyse (BAL-Flag + BMS-Temperaturanstieg)
+// ---------------------------------------------------------------------------
+function viewBalancing() {
+  const v = document.getElementById('view');
+  v.innerHTML = '<div class="card"><h2>Balancing-Analyse (BAL-Flag &amp; BMS-Temperatur)</h2>' +
+    '<div class="muted">Wertet das echte <b>BAL</b>-Flag jeder Zelle am Ladeende aus. Zeigt exakt, bei welcher Gesamt- und Zellspannung das Balancing startet, wie lange es l&auml;uft, wie stark die Zelldifferenz sinkt und wie sich die BMS-Temperatur durch die Balancer-Widerst&auml;nde erw&auml;rmt.</div>' +
+    '<div class="ctl"><label>Zeitraum <select id="bDays"><option value="7">7 Tage</option><option value="14" selected>14 Tage</option><option value="30">30 Tage</option><option value="60">60 Tage</option></select></label></div>' +
+    '<div id="bOut">' + empty('Lade...') + '</div></div>' +
+    '<div class="card" id="bDetailCard" style="display:none;"><h2 id="bDetailTitle">Detailverlauf</h2><div id="bDetailOut"></div></div>';
+
+  const loadDetail = async (day, uid) => {
+    const card = document.getElementById('bDetailCard');
+    const out = document.getElementById('bDetailOut');
+    document.getElementById('bDetailTitle').innerHTML = 'Balancing-Verlauf: ' + label(uid) + ' am ' + day;
+    card.style.display = 'block';
+    out.innerHTML = empty('Lade Tagesverlauf...');
+    card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    try {
+      const res = await jget('/api/balancingdetail?date=' + day + '&uid=' + uid);
+      const R = res.Rows || [];
+      if(!R.length) { out.innerHTML = empty('Keine Einzelmessungen gefunden.'); return; }
+      let h = '<div class="muted" style="margin-bottom:10px;">Steigt die BMS-Temperatur bei niedrigem Ladestrom genau dann an, wenn aktive Balancer-Zellen (&gt; 0) gemeldet werden, sieht man direkt die Verlustw&auml;rme der Balancer-Widerst&auml;nde.</div>';
+      h += '<h2 style="margin-top:8px;">Zelldifferenz (mV) &amp; aktive Balancer-Zellen</h2>';
+      h += lineChart({ xKind: 'time', yMin: 0, height: 220, series: [
+        { name: 'Zelldifferenz (mV)', color: '#e74c3c', points: R.map(r => [timeMs(r.T), r.Delta]) },
+        { name: 'Aktive BAL-Zellen (x5)', color: '#8e44ad', dash: '4 3', points: R.map(r => [timeMs(r.T), r.BalCnt * 5]) }
+      ] });
+      h += '<h2 style="margin-top:16px;">BMS-Temperatur vs. Zelltemperatur (&deg;C)</h2>';
+      h += lineChart({ xKind: 'time', height: 210, series: [
+        { name: 'BMS-Temperatur (&deg;C)', color: '#e67e22', points: R.map(r => [timeMs(r.T), r.BmsT]) },
+        { name: 'Max. Zelltemperatur (&deg;C)', color: '#3498db', points: R.map(r => [timeMs(r.T), r.CellT]) }
+      ] });
+      h += '<h2 style="margin-top:16px;">Gesamtspannung (V) &amp; h&ouml;chste Zelle</h2>';
+      h += lineChart({ xKind: 'time', height: 210, series: [
+        { name: 'Packspannung (V)', color: '#27ae60', points: R.map(r => [timeMs(r.T), r.V]) }
+      ], hlines: [{ y: 51.8, color: '#95a5a6', label: '51,8 V' }, { y: cfg.ChargeEndRecommendV, color: '#27ae60', label: cfg.ChargeEndRecommendV + ' V' }] });
+      out.innerHTML = h;
+    } catch(e) { out.innerHTML = empty('Detailverlauf konnte nicht geladen werden.'); }
+  };
+
+  const draw = async () => {
+    document.getElementById('bOut').innerHTML = empty('Lade...');
+    document.getElementById('bDetailCard').style.display = 'none';
+    try {
+      const d = await jget('/api/balancing?days=' + document.getElementById('bDays').value);
+      if(!d.HasBalInfo) {
+        document.getElementById('bOut').innerHTML = empty('Noch keine Messdaten mit BAL-Spalte vorhanden. Ab dieser Version zeichnet PylonWatch das BAL-Flag jeder Zelle automatisch in den Rohdaten mit auf &ndash; nach dem n&auml;chsten Ladeende erscheinen hier die Balancing-Phasen.');
+        return;
+      }
+      if(!d.Sessions || !d.Sessions.length) {
+        document.getElementById('bOut').innerHTML = empty('Im gew&auml;hlten Zeitraum wurde kein aktives Balancing (BAL = Y) beobachtet.');
+        return;
+      }
+      let kpi = '<div class="kpi-grid">' +
+        '<div class="kpi"><div class="kpi-l">Erfasste Phasen</div><div class="kpi-v">' + d.Count + '</div><div class="kpi-s">im gew&auml;hlten Zeitraum</div></div>' +
+        '<div class="kpi"><div class="kpi-l">Tiefste Startspannung</div><div class="kpi-v" style="color:#27ae60">' + (d.MinStartVoltage !== null ? d.MinStartVoltage.toFixed(2) + ' V' : '&ndash;') + '</div><div class="kpi-s">beweist Balancing-Start unter 52 V</div></div>' +
+        '<div class="kpi"><div class="kpi-l">&Oslash; Balancing-Dauer</div><div class="kpi-v">' + (d.AvgDurationMin !== null ? d.AvgDurationMin + ' Min' : '&ndash;') + '</div><div class="kpi-s">pro erfasster Phase</div></div>' +
+        '<div class="kpi"><div class="kpi-l">Max. BMS-Erw&auml;rmung</div><div class="kpi-v" style="color:#e67e22">' + (d.MaxBmsRise !== null ? '+' + d.MaxBmsRise.toFixed(1) + ' &deg;C' : '&ndash;') + '</div><div class="kpi-s">durch Balancer-Widerst&auml;nde</div></div>' +
+        '</div>';
+
+      let tbl = '<div class="muted" style="margin-bottom:8px;">Klick auf eine Zeile zeigt den Verlauf von Spannung, Zelldifferenz und BMS-Temperatur f&uuml;r diesen Tag.</div>';
+      tbl += '<div class="scroll"><table class="dtab"><tr><th>Datum / Zeit</th><th>Akku</th><th>Start-Spannung</th><th>Start Max-Zelle</th><th>SOC / Strom</th><th>Dauer</th><th>&Delta;U Start &rarr; Ende</th><th>BMS-Temp (&Delta;T)</th><th>Status</th><th>Aktive Zellen</th></tr>';
+      d.Sessions.forEach((s, idx) => {
+        const diffDelta = s.EndDeltaMv - s.StartDeltaMv;
+        const dCol = diffDelta < 0 ? '#27ae60' : (diffDelta > 0 ? '#e67e22' : '#7f8c8d');
+        const stCol = s.EndState.indexOf('beendet') === 0 ? '#2ecc71' : (s.EndState.indexOf('abgebrochen') === 0 ? '#e67e22' : '#95a5a6');
+        tbl += '<tr class="click" data-day="' + s.Date + '" data-uid="' + s.Uid + '">' +
+          '<td><b>' + s.Date + '</b><br><span class="muted">' + s.StartTime + ' &ndash; ' + s.EndTime + '</span></td>' +
+          '<td><b>' + label(s.Uid) + '</b></td>' +
+          '<td><b>' + s.StartVoltage.toFixed(2) + ' V</b><br><span class="muted">Max ' + s.MaxVoltage.toFixed(2) + ' V</span></td>' +
+          '<td><b>' + s.StartMaxCell.toFixed(3) + ' V</b><br><span class="muted">Min ' + s.StartMinCell.toFixed(3) + ' V</span></td>' +
+          '<td>' + s.StartSoc + ' %<br><span class="muted">' + s.StartCurrent.toFixed(1) + ' A</span></td>' +
+          '<td>' + (s.DurationMin > 0 ? s.DurationMin + ' Min' : '&lt; 5 Min') + '<br><span class="muted">' + s.Samples + ' Messg.</span></td>' +
+          '<td><b>' + s.StartDeltaMv + ' &rarr; ' + s.EndDeltaMv + ' mV</b><br><span style="color:' + dCol + ';font-size:11.5px;font-weight:700">' + (diffDelta > 0 ? '+' : '') + diffDelta + ' mV</span></td>' +
+          '<td>' + s.BmsTempStart.toFixed(1) + ' &rarr; ' + s.BmsTempMax.toFixed(1) + ' &deg;C<br><span class="muted">+' + s.BmsTempRise.toFixed(1) + ' &deg;C (Zelle +' + s.CellTempRise.toFixed(1) + ')</span></td>' +
+          '<td><span class="pill" style="background:' + stCol + '">' + s.EndState + '</span></td>' +
+          '<td style="max-width:220px;font-size:12px;">' + s.ActiveCells + '</td>' +
+          '</tr>';
+      });
+      tbl += '</table></div>';
+      document.getElementById('bOut').innerHTML = kpi + tbl;
+      document.querySelectorAll('#bOut tr.click').forEach(tr => {
+        tr.onclick = () => loadDetail(tr.getAttribute('data-day'), parseInt(tr.getAttribute('data-uid')));
+      });
+    } catch(e) { document.getElementById('bOut').innerHTML = empty('Konnte nicht geladen werden.'); }
+  };
+  document.getElementById('bDays').onchange = draw;
+  draw();
+}
+
+// ---------------------------------------------------------------------------
+// Ansicht 6: Drift-Studie (mittlerer SOC-Bereich, optionaler Fokus-Modus)
+// ---------------------------------------------------------------------------
+function viewDrift() {
+  const v = document.getElementById('view');
+  v.innerHTML = '<div class="card"><h2>Zelldrift-Studie (mittlerer SOC-Bereich)</h2>' +
+    '<div class="muted">Zeigt die hochaufl&ouml;senden Messreihen des optionalen Drift-Fokus-Modus (z. B. Graphit-Phasen&uuml;bergang um 70&ndash;75 % SOC). Einschaltbar unter <b>Einstellungen &rarr; Drift-Studie</b>.</div>' +
+    '<div id="drStatus" style="margin-top:8px;font-size:13px;font-weight:700;"></div>' +
+    '<div class="ctl"><label>Tag <select id="drDay"></select></label><label>Akku <select id="drUid"><option value="all">Alle Akkus</option></select></label><a id="drDl" class="btn-link" href="#" style="display:none;">Studien-CSV herunterladen</a></div>' +
+    '<div id="drOut">' + empty('Lade...') + '</div></div>';
+
+  let curData = null;
+
+  const renderData = () => {
+    const out = document.getElementById('drOut');
+    if(!curData || !curData.Exists || !curData.Rows.length) {
+      out.innerHTML = empty('F&uuml;r diesen Tag liegen keine Drift-Studien-Daten vor.');
+      return;
+    }
+    const sel = document.getElementById('drUid').value;
+    const rows = sel === 'all' ? curData.Rows : curData.Rows.filter(r => String(r.Uid) === sel);
+    if(!rows.length) { out.innerHTML = empty('Keine Daten f&uuml;r diesen Akku.'); return; }
+
+    let meta = '<div class="kpi-grid">';
+    const bList = sel === 'all' ? curData.Batteries : curData.Batteries.filter(b => String(b.Uid) === sel);
+    bList.slice(0, 6).forEach(b => {
+      meta += '<div class="kpi"><div class="kpi-l">' + label(b.Uid) + ' &middot; ' + b.Device + '</div><div class="kpi-v">' + b.MaxDelta + ' mV</div><div class="kpi-s">FW ' + b.Firmware + ' &middot; SOC ' + b.MinSoc + '&ndash;' + b.MaxSoc + ' % &middot; ' + b.Count + ' Messg.</div></div>';
+    });
+    meta += '</div>';
+
+    // 1) Zelldifferenz über SOC (getrennt nach Entladen / Laden / Ruhe)
+    const dis = [], chg = [], idle = [];
+    rows.forEach(r => {
+      const tip = label(r.Uid) + ' ' + r.T.substring(11, 16) + ': SOC ' + r.Soc + ' %, ' + r.Delta + ' mV, ' + r.I.toFixed(1) + ' A (' + r.CellMin.toFixed(3) + '–' + r.CellMax.toFixed(3) + ' V)';
+      const pt = [r.Soc, r.Delta, tip];
+      if(r.I < -1.0) dis.push(pt);
+      else if(r.I > 1.0) chg.push(pt);
+      else idle.push(pt);
+    });
+    let h = meta + '<h2 style="margin-top:8px;">Zelldifferenz &uuml;ber SOC (nach Stromrichtung)</h2>' +
+      '<div class="muted" style="margin-bottom:8px;">Trennt Entladen, Laden und Ruhestrom (&plusmn;1 A), damit man ohmsche Lastspitzen sauber von elektrochemischen Effekten unterscheiden kann.</div>' +
+      scatterChart({
+        xMin: 0, xMax: 100, yMin: 0, height: 270,
+        hlines: [{ y: 10, color: '#95a5a6', label: '10 mV' }, { y: cfg.DeltaWarnMv, color: '#e67e22', label: cfg.DeltaWarnMv + ' mV' }],
+        series: [
+          { name: 'Entladen (&lt; -1 A)', color: '#e74c3c', points: dis },
+          { name: 'Laden (&gt; +1 A)', color: '#2ecc71', points: chg },
+          { name: 'Ruhe (&plusmn;1 A)', color: '#3498db', points: idle }
+        ]
+      });
+
+    // 2) Zeitverlauf Delta & Strom
+    if(sel !== 'all') {
+      h += '<h2 style="margin-top:18px;">Zeitverlauf: Zelldifferenz (mV) &amp; Strom (A)</h2>' +
+        lineChart({ xKind: 'time', height: 220, series: [
+          { name: 'Zelldifferenz (mV)', color: '#e74c3c', points: rows.map(r => [timeMs(r.T), r.Delta]) },
+          { name: 'Strom (A)', color: '#16a085', dash: '4 3', points: rows.map(r => [timeMs(r.T), r.I]) }
+        ] });
+      h += '<h2 style="margin-top:16px;">Zeitverlauf: SOC (%) &amp; Temperatur (&deg;C)</h2>' +
+        lineChart({ xKind: 'time', height: 200, series: [
+          { name: 'SOC (%)', color: '#3498db', points: rows.map(r => [timeMs(r.T), r.Soc]) },
+          { name: 'BMS-Temp (&deg;C)', color: '#e67e22', points: rows.map(r => [timeMs(r.T), r.Temp]) }
+        ] });
+    } else {
+      const uids = [...new Set(rows.map(r => r.Uid))].sort((a, b) => a - b);
+      h += '<h2 style="margin-top:18px;">Zeitverlauf: Zelldifferenz je Akku (mV)</h2>' +
+        lineChart({ xKind: 'time', yMin: 0, height: 240, series: uids.map((u, i) => ({
+          name: label(u), color: color(i, uids.length),
+          points: rows.filter(r => r.Uid === u).map(r => [timeMs(r.T), r.Delta])
+        })) });
+    }
+
+    out.innerHTML = h;
+  };
+
+  const loadDay = async () => {
+    const day = document.getElementById('drDay').value;
+    const dl = document.getElementById('drDl');
+    if(!day) {
+      dl.style.display = 'none';
+      document.getElementById('drOut').innerHTML = empty('Noch keine Drift-Studien-Dateien vorhanden. Aktiviere den Modus unter Einstellungen &rarr; Drift-Studie, sobald eine Zelldifferenz im mittleren SOC-Bereich auftritt, wird automatisch eine CSV erstellt.');
+      return;
+    }
+    dl.href = '/api/download?kind=drift&date=' + day;
+    dl.style.display = 'inline-block';
+    document.getElementById('drOut').innerHTML = empty('Lade Messreihe...');
+    try {
+      curData = await jget('/api/drift?date=' + day);
+      const sel = document.getElementById('drUid');
+      const prev = sel.value;
+      sel.innerHTML = '<option value="all">Alle Akkus</option>' + (curData.Batteries || []).map(b => '<option value="' + b.Uid + '">' + label(b.Uid) + ' (' + b.Device + ', max ' + b.MaxDelta + ' mV)</option>').join('');
+      if([...sel.options].some(o => o.value === prev)) sel.value = prev;
+      renderData();
+    } catch(e) { document.getElementById('drOut').innerHTML = empty('Konnte nicht geladen werden.'); }
+  };
+
+  document.getElementById('drDay').onchange = loadDay;
+  document.getElementById('drUid').onchange = renderData;
+
+  jget('/api/driftdates').then(info => {
+    const st = document.getElementById('drStatus');
+    st.style.color = info.Enabled ? '#27ae60' : '#7f8c8d';
+    st.innerHTML = 'Status Drift-Fokus-Modus: ' + info.Status;
+    const sel = document.getElementById('drDay');
+    const dates = info.Dates || [];
+    sel.innerHTML = dates.length ? dates.map(d => '<option value="' + d + '">' + d + '</option>').join('') : '<option value="">keine Dateien</option>';
+    loadDay();
+  }).catch(() => { document.getElementById('drOut').innerHTML = empty('Konnte nicht geladen werden.'); });
+}
+
+// ---------------------------------------------------------------------------
+// Ansicht 7: SOC-Streuung je Gruppe
 // ---------------------------------------------------------------------------
 function socHtml(pts) {
   if(!pts.length) return empty('Noch keine Messungen mit mehreren Akkus pro Gruppe.');
@@ -318,7 +585,7 @@ function viewSoc() {
 }
 
 // ---------------------------------------------------------------------------
-// Ansicht 6: Tagesverlauf aus der Cerbo-Aufzeichnung
+// Ansicht 8: Tagesverlauf aus der Cerbo-Aufzeichnung
 // ---------------------------------------------------------------------------
 function cerboHtml(res) {
   if(!res || !res.Exists || !res.Rows.length) return empty('F&uuml;r diesen Tag gibt es keine Cerbo-Aufzeichnung. Sie l&auml;sst sich in den Einstellungen unter &bdquo;Cerbo GX&ldquo; &rarr; &bdquo;Zus&auml;tzlich Cerbo-Daten aufzeichnen&ldquo; einschalten.');
@@ -348,7 +615,7 @@ function viewCerbo() {
 }
 
 // ---------------------------------------------------------------------------
-// Ansicht: Monate (Entwicklung über die Monate)
+// Ansicht 9: Monate (Entwicklung über die Monate)
 // ---------------------------------------------------------------------------
 function monthsTableHtml(d) {
   const stats = d.Stats || [];
@@ -421,7 +688,7 @@ function viewMonths() {
 }
 
 // ---------------------------------------------------------------------------
-// Ansicht 7: Berichte
+// Ansicht 10: Berichte
 // ---------------------------------------------------------------------------
 function viewReports() {
   const v = document.getElementById('view');
@@ -441,7 +708,11 @@ function viewReports() {
 }
 
 // ---------------------------------------------------------------------------
-const VIEWS = { heat: viewHeat, trend: viewTrend, cells: viewCells, charge: viewCharge, soc: viewSoc, cerbo: viewCerbo, months: viewMonths, reports: viewReports };
+const VIEWS = {
+  heat: viewHeat, trend: viewTrend, cells: viewCells, charge: viewCharge,
+  balancing: viewBalancing, drift: viewDrift,
+  soc: viewSoc, cerbo: viewCerbo, months: viewMonths, reports: viewReports
+};
 function show(t) {
   current = t;
   document.getElementById('tabs').innerHTML = TABS.map(x => '<div class="tab' + (x[0] === t ? ' active' : '') + '" data-t="' + x[0] + '">' + x[1] + '</div>').join('');
