@@ -37,6 +37,11 @@ namespace PylontechDeluxe
         public double CellTempMax { get; set; }
 
         public Dictionary<int, double> Cells { get; set; } = new Dictionary<int, double>();
+        // Balancing-Status je Zelle (0-basiert, aus der BAL-Spalte von 'bat N')
+        public Dictionary<int, bool> CellBalancing { get; set; } = new Dictionary<int, bool>();
+        public int BalancingMask { get; set; } = 0;
+        public bool IsBalancing { get { return BalancingMask != 0; } }
+
         public double CellMin { get; set; } = 999.0;
         public double CellMax { get; set; } = 0.0;
         public double CellDelta { get; set; } = 0.0;
