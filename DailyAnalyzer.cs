@@ -46,6 +46,11 @@ namespace PylontechDeluxe
                         for (int i = 0; i < 16 && 14 + i < p.Length; i++)
                             if (p[14 + i].Length > 0) s.Cells[i] = D(p[14 + i]);
                         if (p.Length > 30 && p[30].Length > 0) s.CellTempMin = D(p[30]);
+                        if (p.Length > 31)
+                        {
+                            s.HasBalInfo = true;
+                            if (p[31].Length > 0) s.BalMask = Util.ParseBalMask(p[31]);
+                        }
                         list.Add(s);
                     }
                     catch { /* defekte Zeile ignorieren */ }
