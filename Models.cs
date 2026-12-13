@@ -24,6 +24,37 @@ namespace PylontechDeluxe
             int g = uid / 100, i = uid % 100;
             return i == 0 ? "Gruppe " + g : "G" + g + "-" + i;
         }
+
+        /// <summary>Wandelt eine Balancing-Bitmaske (Bit 0 = Zelle 1) in lesbare Zellnummern um, z. B. "1,4,11".</summary>
+        public static string FormatBalMask(int mask)
+        {
+            if (mask == 0) return "";
+            var list = new List<string>();
+            for (int i = 0; i < 16; i++)
+                if ((mask & (1 << i)) != 0) list.Add((i + 1).ToString());
+            return string.Join(",", list);
+        }
+
+        /// <summary>Parst "1,4,11" zurück in eine Bitmaske (Bit 0 = Zelle 1).</summary>
+        public static int ParseBalMask(string text)
+        {
+            if (string.IsNullOrWhiteSpace(text)) return 0;
+            int mask = 0;
+            foreach (var part in text.Split(new[] { ',', ' ' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                int n;
+                if (int.TryParse(part.Trim(), out n) && n >= 1 && n <= 16)
+                    mask |= (1 << (n - 1));
+            }
+            return mask;
+        }
+
+        public static int PopCount(int mask)
+        {
+            int c = 0;
+            for (int i = 0; i < 16; i++) if ((mask & (1 << i)) != 0) c++;
+            return c;
+        }
     }
 
     // Ein gespeicherter Messpunkt (eine Zeile der CSV)
@@ -34,6 +65,8 @@ namespace PylontechDeluxe
         public double Voltage, Current, Temp, CellTempMax, DeltaMv;
         public double[] Cells = new double[16]; // 0 = nicht vorhanden
         public double CellTempMin = double.NaN; // NaN = nicht aufgezeichnet (ältere Dateien)
+        public int BalMask = 0;                 // Bit 0 = Zelle 1 ... Bit 15 = Zelle 16
+        public bool HasBalInfo = false;         // true = Spalte balCells war in der CSV vorhanden
     }
 
     // Tageszusammenfassung eines Akkus
