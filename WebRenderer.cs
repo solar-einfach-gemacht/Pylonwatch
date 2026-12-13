@@ -20,7 +20,6 @@ namespace PylontechDeluxe
             {
                 foreach (var newBat in batteries)
                 {
-                    // Vergleich über Uid (Gruppe + Id), nicht nur Id!
                     var oldBat = _latestData.Find(b => b.Uid == newBat.Uid);
                     if (oldBat != null)
                     {
@@ -28,7 +27,7 @@ namespace PylontechDeluxe
                         if (newBat.Firmware == "Unbekannt" && oldBat.Firmware != "Unbekannt") newBat.Firmware = oldBat.Firmware;
                         if (newBat.Barcode == "Unbekannt" && oldBat.Barcode != "Unbekannt") newBat.Barcode = oldBat.Barcode;
                         if (newBat.Soh == 0 && oldBat.Soh > 0) newBat.Soh = oldBat.Soh;
-                        if (newBat.Cycles == 0 && oldBat.Soh > 0) newBat.Cycles = oldBat.Cycles;
+                        if (newBat.Cycles == 0 && oldBat.Cycles > 0) newBat.Cycles = oldBat.Cycles;
                         if (newBat.Events.Count == 0 && oldBat.Events.Count > 0) newBat.Events = oldBat.Events;
                     }
                 }
@@ -73,7 +72,6 @@ namespace PylontechDeluxe
                     await Task.Delay(200);
                     continue;
                 }
-                // Jede Anfrage in einer eigenen Aufgabe: eine langsame Anfrage blockiert nicht mehr die anderen
                 _ = Task.Run(() => HandleRequest(ctx));
             }
         }
@@ -106,7 +104,10 @@ namespace PylontechDeluxe
                             systemSoc = Program.ModbusActive ? SystemSocReader.Value : null,
                             modbusError = Program.ModbusActive ? SystemSocReader.Error : "",
                             lightSeconds = Settings.Current.LightPollSeconds,
-                            liveUntil = DateTime.Now < Program.LiveUntil ? Program.LiveUntil.ToString("HH:mm") : ""
+                            liveUntil = DateTime.Now < Program.LiveUntil ? Program.LiveUntil.ToString("HH:mm") : "",
+                            driftEnabled = Settings.Current.DriftFocusEnabled,
+                            driftActive = DriftFocusTracker.IsAnyActive,
+                            driftStatus = DriftFocusTracker.StatusText
                         }));
                     }
                     else if (request.Url.AbsolutePath == "/api/interval")
@@ -121,7 +122,6 @@ namespace PylontechDeluxe
                     else if (request.Url.AbsolutePath == "/api/connect")
                     {
                         response.ContentType = "application/json";
-                        // Format: ?ports=COM3,COM4,COM5  (Position = Gruppe, leer = Gruppe auslassen)
                         string portsParam = request.QueryString["ports"] ?? "";
                         var errs = Program.ApplyPorts(portsParam.Split(','));
                         if (Program.IsConnected)
@@ -135,7 +135,6 @@ namespace PylontechDeluxe
                         var cfg = Settings.Current;
                         if (request.HttpMethod == "POST")
                         {
-                            // Schutz vor fremden Webseiten: nur Anfragen mit eigenem Header (löst im Browser eine Vorabprüfung aus)
                             if (request.Headers["X-Requested-With"] != "pylontech")
                             {
                                 response.StatusCode = 403;
@@ -150,6 +149,7 @@ namespace PylontechDeluxe
                                 else
                                 {
                                     SystemSocReader.Reset();
+                                    DriftFocusTracker.Reset();
                                     CerboMqtt.Stop();
                                     Program.WakeRequested = true;
                                     var errs = Program.ReconnectMissing();
@@ -163,6 +163,8 @@ namespace PylontechDeluxe
                             {
                                 cfg.Ports, cfg.AutoConnect, cfg.PollMode, cfg.SocWindows, cfg.LightPollSeconds, cfg.SampleIntervalMinutes,
                                 cfg.HighSocThreshold, cfg.DeltaWarnMv, cfg.DeltaAlarmMv, cfg.TempWarnC, cfg.TempAlarmC, cfg.LongPartialChargeDays, cfg.WindowMaxMinutes, cfg.FullMaxMinutes, cfg.SlowSampleMinutes, cfg.TelegramChatId,
+                                cfg.DriftFocusEnabled, cfg.DriftFocusMinSoc, cfg.DriftFocusMaxSoc, cfg.DriftFocusDeltaMv, cfg.DriftFocusIntervalSeconds, cfg.DriftFocusMaxMinutes,
+                                DriftStatus = DriftFocusTracker.StatusText,
                                 cfg.SocSource, cfg.ModbusHost, cfg.ModbusPort, cfg.ModbusUnitId, cfg.ModbusSocRegister, cfg.ModbusSocDivisor, cfg.ModbusPollSeconds,
                                 cfg.ModbusBatteryUnitId, cfg.ModbusCellDivisor, cfg.MqttHost, cfg.MqttPort, cfg.MqttPortalId, cfg.MqttBatteryInstance, cfg.CerboRecord, cfg.CerboRecordSeconds, cfg.ChargeEndRecommendV,
                                 MqttStatus = CerboMqtt.Status, RecordStatus = CerboRecorder.LastStatus,
@@ -186,7 +188,10 @@ namespace PylontechDeluxe
                         }
                         else
                         {
-                            string file = kind == "report" ? DailyAnalyzer.ReportPath(dt) : kind == "summary" ? DailyAnalyzer.SummaryPath(dt) : DataRecorder.SamplePath(dt);
+                            string file = kind == "report" ? DailyAnalyzer.ReportPath(dt)
+                                        : kind == "summary" ? DailyAnalyzer.SummaryPath(dt)
+                                        : kind == "drift" ? DriftRecorder.PathFor(dt)
+                                        : DataRecorder.SamplePath(dt);
                             if (System.IO.File.Exists(file))
                             {
                                 using (var fs = new System.IO.FileStream(file, System.IO.FileMode.Open, System.IO.FileAccess.Read, System.IO.FileShare.ReadWrite))
@@ -231,6 +236,22 @@ namespace PylontechDeluxe
                         response.ContentType = "application/json";
                         int uidC; if (!int.TryParse(request.QueryString["uid"], out uidC)) uidC = 0;
                         buffer = Encoding.UTF8.GetBytes(AnalysisApi.Cells(uidC));
+                    }
+                    else if (request.Url.AbsolutePath == "/api/balancing")
+                    {
+                        response.ContentType = "application/json";
+                        DateTime db;
+                        if (!DateTime.TryParseExact(request.QueryString["date"], "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out db)) db = DateTime.Today;
+                        int uidB; if (!int.TryParse(request.QueryString["uid"], out uidB)) uidB = 0;
+                        buffer = Encoding.UTF8.GetBytes(AnalysisApi.Balancing(db, uidB));
+                    }
+                    else if (request.Url.AbsolutePath == "/api/drift")
+                    {
+                        response.ContentType = "application/json";
+                        DateTime dd;
+                        if (!DateTime.TryParseExact(request.QueryString["date"], "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out dd)) dd = DateTime.Today;
+                        int uidD; if (!int.TryParse(request.QueryString["uid"], out uidD)) uidD = 0;
+                        buffer = Encoding.UTF8.GetBytes(AnalysisApi.Drift(dd, uidD));
                     }
                     else if (request.Url.AbsolutePath == "/api/socspread")
                     {
@@ -300,7 +321,6 @@ namespace PylontechDeluxe
                         }
                         else
                         {
-                            // Vertraut wird nur dem Zertifikat, das bei der letzten Prüfung abgelehnt wurde
                             string remove = request.QueryString["remove"];
                             if (remove == "1") { Settings.Current.MailTrustedCertSha256 = ""; Settings.Current.Save(); buffer = Encoding.UTF8.GetBytes("{\"ok\":true}"); }
                             else if (Mail.LastErrorWasCert && !string.IsNullOrEmpty(Mail.LastFailedCertSha256))
@@ -410,7 +430,7 @@ namespace PylontechDeluxe
     <meta name='viewport' content='width=device-width, initial-scale=1.0'>
     <title>PylonWatch Dashboard</title>
     <style>
-        :root { --bg: #f4f7f6; --card-bg: #ffffff; --text-main: #2c3e50; --text-muted: #7f8c8d; --primary: #3498db; --success: #2ecc71; --warning: #f1c40f; --danger: #e74c3c; --border-radius: 12px; }
+        :root { --bg: #f4f7f6; --card-bg: #ffffff; --text-main: #2c3e50; --text-muted: #7f8c8d; --primary: #3498db; --success: #2ecc71; --warning: #f1c40f; --danger: #e74c3c; --bal: #8e44ad; --border-radius: 12px; }
         body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background-color: var(--bg); color: var(--text-main); margin: 0; padding: 20px; }
         .container { max-width: 1200px; margin: 0 auto; }
 
@@ -438,10 +458,11 @@ namespace PylontechDeluxe
         .pack-title { font-size: 18px; font-weight: 800; color: var(--text-main); margin-bottom: 15px; display: flex; justify-content: space-between; border-bottom: 1px solid #eee; padding-bottom: 10px; align-items: center;}
         .pack-info { display: flex; justify-content: space-between; margin-bottom: 8px; font-size: 14px; }
 
-        .badge { padding: 3px 8px; border-radius: 6px; font-size: 11px; font-weight: bold; color: white; text-transform: uppercase; margin-left: 10px; }
+        .badge { padding: 3px 8px; border-radius: 6px; font-size: 11px; font-weight: bold; color: white; text-transform: uppercase; margin-left: 6px; }
         .badge-normal { background: var(--text-muted); }
         .badge-charge { background: var(--success); }
         .badge-dischg { background: var(--warning); color: #333; }
+        .badge-bal { background: var(--bal); }
         .badge-alarm { background: var(--danger); animation: pulse 1.5s infinite; font-size: 12px; display: inline-block; margin-top: 10px; margin-left: 0; width: 100%; text-align: center; box-sizing: border-box; }
 
         @keyframes pulse { 0% { opacity: 1; } 50% { opacity: 0.5; } 100% { opacity: 1; } }
@@ -455,8 +476,10 @@ namespace PylontechDeluxe
         .stat-card { background: #f8fafc; padding: 15px; border-radius: 10px; border: 1px solid #e2e8f0; text-align: center; }
         .stat-value { font-size: 20px; font-weight: 700; margin-top: 5px; color: var(--primary); }
         .stat-label { font-size: 11px; text-transform: uppercase; font-weight: 700; color: var(--text-muted); }
-        .cells-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(80px, 1fr)); gap: 8px; margin-bottom: 20px; }
-        .cell { padding: 10px 5px; border-radius: 6px; text-align: center; font-weight: 700; font-size: 13px; color: white; }
+        .cells-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 8px; margin-bottom: 20px; }
+        .cell { padding: 10px 5px; border-radius: 6px; text-align: center; font-weight: 700; font-size: 13px; color: white; border: 2px solid transparent; }
+        .cell-bal { border-color: #6c3483; box-shadow: 0 0 0 2px rgba(142,68,173,0.35); }
+        .bal-tag { display: inline-block; margin-top: 3px; padding: 1px 5px; border-radius: 4px; background: var(--bal); color: #fff; font-size: 9px; letter-spacing: 0.4px; }
 
         .log-section { background: #f1f5f9; padding: 15px; border-radius: 10px; font-size: 14px; margin-top: 20px; }
         .log-item { padding: 6px 0; border-bottom: 1px solid #e2e8f0; }
@@ -568,7 +591,6 @@ namespace PylontechDeluxe
             try { return await fetch(url, { signal: ctl.signal }); } finally { clearTimeout(timer); }
         }
 
-        // Lädt JSON mit Zeitlimit und bis zu 3 Versuchen: kurze Aussetzer (Netz, Namensauflösung) bleiben so unsichtbar
         async function getJson(url, tries) {
             let lastErr = null;
             for(let i = 0; i < (tries || 3); i++) {
@@ -660,7 +682,7 @@ namespace PylontechDeluxe
 
         let fetchBusy = false;
         async function fetchApi(url) {
-            if(fetchBusy) return;     // vorherige Anfrage läuft noch: nicht noch eine dazustapeln
+            if(fetchBusy) return;
             fetchBusy = true;
             try {
                 const response = await fetchT(url, 12000);
@@ -784,6 +806,18 @@ namespace PylontechDeluxe
             html += inp('Pro Messfenster auf langsamen Takt umschalten nach (Minuten)', 'set-winmax', s.WindowMaxMinutes, 'So lange wird in einem Fenster im normalen Takt gemessen, dann langsamer. 0 = nie umschalten (dauerhaft normaler Takt, solange der SOC im Fenster liegt).');
             html += inp('Langsamer Takt in Minuten (0 = gar nicht mehr messen)', 'set-slowmin', s.SlowSampleMinutes, 'So bleibt das Balancing nachvollziehbar, ohne die RS232-Leitung zu belasten. Der Takt gilt, bis der SOC das Fenster verl&auml;sst oder ein neuer Tag beginnt.');
 
+            html += `<div class='group-title'>Drift-Fokus-Modus (Zelldrift-Studie, optional)</div>`;
+            html += `<div style='font-size:12px; color:var(--text-muted); margin-bottom:8px;'>Zeichnet im mittleren SOC-Bereich (z. B. 10&ndash;90 %) automatisch h&ouml;her aufgel&ouml;st in eine eigene CSV-Datei auf (data/drift/), sobald die Zelldifferenz dauerhaft &uuml;ber der Schwelle liegt. Schont das BMS durch 2-fach-Best&auml;tigung, Hysterese (10 Min) und Zeit-Deckel. Mit aktivem Cerbo GX entsteht vor der Ausl&ouml;sung keinerlei RS232-Last.</div>`;
+            html += `<label style='font-size:14px; display:block; margin-bottom:8px;'><input type='checkbox' id='set-driftenabled' ${s.DriftFocusEnabled ? 'checked' : ''}> Drift-Fokus-Modus einschalten</label>`;
+            html += `<div style='display:grid; grid-template-columns:1fr 1fr; gap:10px;'>`;
+            html += inp('SOC von (%)', 'set-driftminsoc', s.DriftFocusMinSoc, 'Standard: 10');
+            html += inp('SOC bis (%)', 'set-driftmaxsoc', s.DriftFocusMaxSoc, 'Standard: 90');
+            html += inp('Ausl&ouml;seschwelle (&Delta;U in mV)', 'set-driftdelta', s.DriftFocusDeltaMv, 'Standard: 10 mV');
+            html += inp('Aufzeichnungs-Takt (Sekunden)', 'set-driftint', s.DriftFocusIntervalSeconds, '30 bis 600, Standard: 60 s');
+            html += `</div>`;
+            html += inp('Max. Dauer je Durchgang / BMS-Deckel (Minuten)', 'set-driftmaxmin', s.DriftFocusMaxMinutes, '10 bis 480, Standard: 120 Min');
+            if(s.DriftStatus) html += `<div style='font-size:12px; color:var(--text-muted); margin:-4px 0 10px 0;'>Status: ${s.DriftStatus}</div>`;
+
             html += `<div class='group-title'>Cerbo GX (optional)</div>`;
             html += `<label class='port-label'>Woher kommt der SOC, der die Messfenster ausl&ouml;st? (Sparmodus)</label><select id='set-socsrc'>
                 <option value='Rs232'${s.SocSource === 'Rs232' ? ' selected' : ''}>Von den Akkus per RS232 (pwr alle paar Minuten)</option>
@@ -863,6 +897,7 @@ namespace PylontechDeluxe
                 <div style='display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-bottom:6px;'>
                     <input type='date' id='dl-date' value='${today}' style='padding:8px; border-radius:8px; border:1px solid #bdc3c7;'>
                     <button class='health-link' style='background:none; border:1px solid var(--primary); border-radius:8px; padding:7px 10px; cursor:pointer;' onclick='dl(\'samples\')'>Rohdaten (CSV)</button>
+                    <button class='health-link' style='background:none; border:1px solid var(--primary); border-radius:8px; padding:7px 10px; cursor:pointer;' onclick='dl(\'drift\')'>Drift-Studie (CSV)</button>
                     <button class='health-link' style='background:none; border:1px solid var(--primary); border-radius:8px; padding:7px 10px; cursor:pointer;' onclick='dl(\'report\')'>Tagesbericht</button>
                 </div>
                 <div style='font-size:11px; color:var(--text-muted)'>Speicherort auf dem Ger&auml;t: ${s.DataDir}</div>`;
@@ -901,6 +936,12 @@ namespace PylontechDeluxe
                 FullMaxMinutes: parseInt(v('set-fullmax')),
                 SlowSampleMinutes: parseInt(v('set-slowmin')),
                 WindowMaxMinutes: parseInt(v('set-winmax')),
+                DriftFocusEnabled: document.getElementById('set-driftenabled').checked,
+                DriftFocusMinSoc: parseInt(v('set-driftminsoc')),
+                DriftFocusMaxSoc: parseInt(v('set-driftmaxsoc')),
+                DriftFocusDeltaMv: parseFloat(v('set-driftdelta')),
+                DriftFocusIntervalSeconds: parseInt(v('set-driftint')),
+                DriftFocusMaxMinutes: parseInt(v('set-driftmaxmin')),
                 SocSource: v('set-socsrc'),
                 CerboRecord: v('set-cerborec'),
                 CerboRecordSeconds: parseInt(v('set-cerbosec')),
@@ -979,7 +1020,7 @@ namespace PylontechDeluxe
             if(cerboBusy) return;
             cerboBusy = true;
             try { cerboLive = await getJson('/api/cerbolive', 1); renderCerboLive(); updateSummaryNote(); }
-            catch(e) { /* beim nächsten Takt erneut */ }
+            catch(e) { }
             finally { cerboBusy = false; }
         }
 
@@ -1037,6 +1078,9 @@ namespace PylontechDeluxe
                     if(s.modbusError) t += ` <b style='color:var(--danger)'>Cerbo: ${s.modbusError}</b>`;
                 } else {
                     t = `&#127811; Sparmodus: Zellspannungen werden nur bei SOC ${s.windows} gelesen (Pr&uuml;fung alle ${s.lightSeconds} s). Dazwischen werden die letzten Zellwerte angezeigt.`;
+                }
+                if(s.driftEnabled) {
+                    t += ` &middot; <span style='color:${s.driftActive ? 'var(--bal); font-weight:bold' : 'var(--text-muted)'}'>Drift-Fokus: ${s.driftStatus}</span>`;
                 }
                 if(s.liveUntil) t += ` <b style='color:var(--primary)'>Live-Abfrage aktiv bis ${s.liveUntil} Uhr (Takt: Feld &bdquo;Seite aktualisieren&ldquo;).</b>`;
                 else t += ` Das Feld &bdquo;Seite aktualisieren&ldquo; oben bestimmt nur, wie oft diese Seite Werte abholt, nicht wie oft die Akkus gelesen werden.`;
@@ -1272,11 +1316,12 @@ namespace PylontechDeluxe
                     if(alarms.length > 0) {
                         alarmHtml = `<div class='badge badge-alarm'>⚠️ ALARM: ${alarms.join(' | ')}</div>`;
                     }
+                    let balBadge = (bat.BalancingMask && bat.BalancingMask > 0) ? `<span class='badge badge-bal' title='Balancing aktiv'>BAL</span>` : '';
 
                     html += `
                     <div class='pack-card' onclick='openModal(${bat.Uid})'>
                         <div class='pack-title'>
-                            <div>Akku G${bat.Group}-${bat.Id} ${getStatusBadge(bat.Status)}</div>
+                            <div>Akku G${bat.Group}-${bat.Id} ${getStatusBadge(bat.Status)}${balBadge}</div>
                             <span style='color:var(--primary)'>${bat.Soc}%</span>
                         </div>
                         <div class='pack-info'><span>Spannung:</span> <strong>${bat.Voltage.toFixed(2)} V</strong></div>
@@ -1310,11 +1355,12 @@ namespace PylontechDeluxe
             if(!bat) return;
 
             let sohText = (bat.Soh > 0) ? bat.Soh + '%' : 'Lade...';
-            let cyclesText = (bat.Soh > 0) ? bat.Cycles : 'Lade...';
+            let cyclesText = (bat.Cycles > 0 || bat.Soh > 0) ? bat.Cycles : 'Lade...';
             let metaText = `SOH: ${sohText} | Zyklen: ${cyclesText} | FW: ${bat.Firmware} | SN: ${bat.Barcode}`;
+            let balBadge = (bat.BalancingMask && bat.BalancingMask > 0) ? `<span class='badge badge-bal'>BALANCING AKTIV</span>` : '';
 
             let html = `
-                <h2 style='margin-top:0;'>Akku G${bat.Group}-${bat.Id} Details ${getStatusBadge(bat.Status)}</h2>
+                <h2 style='margin-top:0;'>Akku G${bat.Group}-${bat.Id} Details ${getStatusBadge(bat.Status)} ${balBadge}</h2>
                 <div class='meta-info'><span>${bat.DeviceName}</span><span>${metaText}</span></div>
 
                 <div class='header-grid'>
@@ -1332,10 +1378,12 @@ namespace PylontechDeluxe
 
             Object.entries(bat.Cells).forEach(([cellId, voltage]) => {
                 const bgColor = getCellColor(voltage, bat.CellMin);
+                const isBal = bat.CellBalancing && bat.CellBalancing[cellId];
                 html += `
-                    <div class='cell' style='background-color: ${bgColor}'>
+                    <div class='cell${isBal ? ' cell-bal' : ''}' style='background-color: ${bgColor}'>
                         <div style='font-size:10px; opacity:0.9; margin-bottom:2px;'>Zelle ${parseInt(cellId) + 1}</div>
                         ${voltage.toFixed(3)}V
+                        ${isBal ? `<div><span class='bal-tag'>BAL</span></div>` : ''}
                     </div>
                 `;
             });
