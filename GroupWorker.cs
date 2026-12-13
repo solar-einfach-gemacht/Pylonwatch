@@ -6,7 +6,7 @@ namespace PylontechDeluxe
     /// <summary>
     /// Eine Gruppe = ein Master-Akku = ein COM-Port.
     /// Sparmodus: normalerweise nur 'pwr' (1 Befehl). Zellspannungen ('bat N') nur,
-    /// wenn der Akku in einem SOC-Fenster liegt und die letzte Messung lange genug her ist.
+    /// wenn der Akku in einem SOC-Fenster liegt, der Drift-Fokus-Modus greift oder Live-Abfrage aktiv ist.
     /// </summary>
     public class GroupWorker
     {
@@ -19,7 +19,8 @@ namespace PylontechDeluxe
 
         private readonly Dictionary<int, DateTime> _lastCell = new Dictionary<int, DateTime>();
         private readonly Dictionary<int, DateTime> _statTime = new Dictionary<int, DateTime>();
-        private bool _masterInfoFetched = false;
+        private readonly HashSet<int> _infoFetched = new HashSet<int>();
+        private bool _masterLogFetched = false;
         private bool _initialDone = false;
         private int _failures = 0;
 
@@ -36,14 +37,15 @@ namespace PylontechDeluxe
             IsConnected = true;
         }
 
-        /// <param name="fullRead">true = alles lesen (Live-Modus); false = Sparmodus</param>
+        /// <param name="fullRead">true = alles lesen (Live-Modus / Cerbo-Trigger); false = RS232-Sparmodus</param>
         public void Poll(bool fullRead)
         {
             if (!IsConnected) return;
             try
             {
                 DateTime now = DateTime.Now;
-                bool full = fullRead || !_initialDone; // erste Runde nach dem Verbinden immer komplett
+                var cfg = Settings.Current;
+                bool full = fullRead || !_initialDone;
 
                 string pwrText = Client.SendCommand("pwr", 1000);
                 var batteries = BatteryParser.ParsePwr(pwrText);
@@ -54,12 +56,30 @@ namespace PylontechDeluxe
                 {
                     var old = Latest.Find(x => x.Id == bat.Id);
 
-                    // --- Zellspannungen: nur im SOC-Fenster (oder im Live-Modus) ---
+                    // --- Zellspannungen: SOC-Fenster, optionaler Drift-Fokus oder Live-Modus ---
                     DateTime lastRead;
-                    var dec = WindowTracker.Check("b" + bat.Uid, bat.Soc, now);   // pro Akku: normaler Takt, danach langsamer Takt je Fensterdurchgang
+                    bool hasLast = _lastCell.TryGetValue(bat.Id, out lastRead);
+                    var dec = WindowTracker.Check("b" + bat.Uid, bat.Soc, now);
                     int needSec = Math.Max(15, dec.IntervalMinutes * 60 - 15);
-                    bool due = !_lastCell.TryGetValue(bat.Id, out lastRead) || (now - lastRead).TotalSeconds >= needSec;
+                    bool due = !hasLast || (now - lastRead).TotalSeconds >= needSec;
                     bool read = full || (due && dec.Allowed);
+
+                    // Optionaler Drift-Fokus im RS232-Betrieb (ohne Cerbo oder wenn Cerbo ausgefallen ist)
+                    if (!read && cfg.DriftFocusEnabled && (!Program.ModbusActive || SystemSocReader.Failing))
+                    {
+                        bool inDriftSoc = bat.Soc >= cfg.DriftFocusMinSoc && bat.Soc <= cfg.DriftFocusMaxSoc;
+                        if (DriftFocusTracker.IsBatteryActive(bat.Uid))
+                        {
+                            int dSec = Math.Max(20, cfg.DriftFocusIntervalSeconds - 5);
+                            if (!hasLast || (now - lastRead).TotalSeconds >= dSec) read = true;
+                        }
+                        else if (inDriftSoc && !DriftFocusTracker.IsBatteryInCooldown(bat.Uid, bat.Soc, now))
+                        {
+                            int checkSec = Math.Max(60, cfg.SampleIntervalMinutes * 60 - 15);
+                            if (!hasLast || (now - lastRead).TotalSeconds >= checkSec) read = true;
+                        }
+                    }
+
                     if (read)
                     {
                         string batText = Client.SendCommand($"bat {bat.Id}", 800);
@@ -67,10 +87,15 @@ namespace PylontechDeluxe
                         _lastCell[bat.Id] = now;
                         bat.CellsTime = now;
                         cellReads++;
+
+                        if (cfg.DriftFocusEnabled && bat.Cells.Count >= 4 && (!Program.ModbusActive || SystemSocReader.Failing))
+                            DriftFocusTracker.CheckBattery(bat.Uid, bat.Soc, bat.CellDelta, now);
                     }
                     else if (old != null && old.Cells.Count > 0)
                     {
                         bat.Cells = old.Cells;
+                        bat.CellBalancing = old.CellBalancing;
+                        bat.BalancingMask = old.BalancingMask;
                         bat.CellMin = old.CellMin;
                         bat.CellMax = old.CellMax;
                         bat.CellDelta = old.CellDelta;
@@ -86,24 +111,33 @@ namespace PylontechDeluxe
                         BatteryParser.ParseStat(statText, bat);
                         if (bat.Soh > 0 || bat.Cycles > 0) _statTime[bat.Id] = now;
                     }
+
+                    // --- Modell / Firmware / Seriennummer: einmalig beim Start je Akku ---
+                    if (!_infoFetched.Contains(bat.Id))
+                    {
+                        string infoText = Client.SendCommand($"info {bat.Id}", 900);
+                        BatteryParser.ParseInfo(infoText, bat);
+                        if (bat.DeviceName != "Unbekannt" || bat.Firmware != "Unbekannt")
+                            _infoFetched.Add(bat.Id);
+                    }
+
                     if (old != null)
                     {
                         if (bat.Soh == 0) bat.Soh = old.Soh;
                         if (bat.Cycles == 0) bat.Cycles = old.Cycles;
+                        if (bat.DeviceName == "Unbekannt" && old.DeviceName != "Unbekannt") bat.DeviceName = old.DeviceName;
+                        if (bat.Firmware == "Unbekannt" && old.Firmware != "Unbekannt") bat.Firmware = old.Firmware;
+                        if (bat.Barcode == "Unbekannt" && old.Barcode != "Unbekannt") bat.Barcode = old.Barcode;
                     }
                 }
 
-                if (!_masterInfoFetched && batteries.Count > 0)
+                if (!_masterLogFetched && batteries.Count > 0)
                 {
                     var master = batteries[0];
-                    string infoText = Client.SendCommand($"info {master.Id}", 1200);
-                    BatteryParser.ParseInfo(infoText, master);
-
                     string logText = Client.SendCommand($"log {master.Id}", 2000);
                     BatteryParser.ParseLog(logText, master);
-
-                    if (master.DeviceName != "Unbekannt" || master.Events.Count > 0)
-                        _masterInfoFetched = true;
+                    if (master.Events.Count > 0 || _infoFetched.Contains(master.Id))
+                        _masterLogFetched = true;
                 }
 
                 if (batteries.Count > 0)
@@ -117,11 +151,12 @@ namespace PylontechDeluxe
             {
                 _failures++;
                 Console.WriteLine($"[{DateTime.Now:HH:mm:ss}] Gruppe {Group} ({PortName}) Warnung: {ex.Message} ({_failures}/5)");
-                _masterInfoFetched = false;
+                _masterLogFetched = false;
                 if (_failures >= 5)
                 {
                     IsConnected = false;
                     Latest = new List<Battery>();
+                    _infoFetched.Clear();
                     try { Client.Disconnect(); } catch { }
                 }
             }
