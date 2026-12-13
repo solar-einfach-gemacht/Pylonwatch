@@ -34,7 +34,7 @@ namespace PylontechDeluxe
                 var smp = DailyAnalyzer.ReadSamples(d)
                     .Where(s => s.Group * 100 + s.Id == uid && s.Soc >= thr && s.Cells.Count(c => c > 0) >= 4).ToList();
                 if (smp.Count == 0) continue;
-                var pick = smp.OrderByDescending(s => s.DeltaMv).First();   // die Messung mit der größten Streuung des Tages
+                var pick = smp.OrderByDescending(s => s.DeltaMv).First();
                 if (cur == null) { cur = pick; curDate = d; }
                 else if ((curDate - d).Days >= 25) { old = pick; break; }
             }
@@ -66,6 +66,244 @@ namespace PylontechDeluxe
                 }
             }
             return Json(pts);
+        }
+
+        // Balancing-Phasen der letzten Tage (aus dem BAL-Flag der samples_*.csv)
+        public static string Balancing(int days)
+        {
+            days = Math.Max(1, Math.Min(days, 90));
+            var sessions = new List<object>();
+            bool hasAnyBalInfo = false;
+            double minStartV = 999.0;
+            double maxBmsRise = -999.0;
+            double sumDuration = 0.0;
+            int stepFallback = Math.Max(1, Settings.Current.SampleIntervalMinutes);
+
+            for (int back = 0; back < days; back++)
+            {
+                DateTime d = DateTime.Today.AddDays(-back);
+                if (!File.Exists(DataRecorder.SamplePath(d))) continue;
+                var allDay = DailyAnalyzer.ReadSamples(d);
+                if (allDay.Any(s => s.HasBalInfo)) hasAnyBalInfo = true;
+
+                foreach (var g in allDay.GroupBy(s => s.Group * 100 + s.Id).OrderBy(g => g.Key))
+                {
+                    var list = g.OrderBy(s => s.Time).ToList();
+                    int i = 0;
+                    while (i < list.Count)
+                    {
+                        if (list[i].BalMask == 0) { i++; continue; }
+
+                        int startIdx = i;
+                        var run = new List<Sample> { list[i] };
+                        i++;
+                        while (i < list.Count && list[i].BalMask != 0 && (list[i].Time - run[run.Count - 1].Time).TotalMinutes <= 45)
+                        {
+                            run.Add(list[i]);
+                            i++;
+                        }
+                        int endIdx = i - 1;
+
+                        Sample first = run[0];
+                        Sample last = run[run.Count - 1];
+                        Sample before = (startIdx > 0 && (first.Time - list[startIdx - 1].Time).TotalMinutes <= 35) ? list[startIdx - 1] : null;
+                        Sample after = (endIdx + 1 < list.Count && (list[endIdx + 1].Time - last.Time).TotalMinutes <= 45) ? list[endIdx + 1] : null;
+
+                        double durMin = Math.Round((last.Time - first.Time).TotalMinutes, 0);
+                        double[] cellMin = new double[16];
+                        for (int k = 0; k < run.Count; k++)
+                        {
+                            double dt = (k + 1 < run.Count)
+                                ? Math.Min(45.0, Math.Max(1.0, (run[k + 1].Time - run[k].Time).TotalMinutes))
+                                : (after != null ? Math.Min(stepFallback, Math.Max(1.0, (after.Time - run[k].Time).TotalMinutes)) : stepFallback);
+                            for (int c = 0; c < 16; c++)
+                                if ((run[k].BalMask & (1 << c)) != 0) cellMin[c] += dt;
+                        }
+
+                        var activeList = new List<string>();
+                        for (int c = 0; c < 16; c++)
+                            if (cellMin[c] > 0) activeList.Add("Z" + (c + 1) + " (" + Math.Round(cellMin[c], 0).ToString(CultureInfo.InvariantCulture) + "m)");
+
+                        double startMaxCell = first.Cells.Where(v => v > 0).DefaultIfEmpty(0).Max();
+                        double startMinCell = first.Cells.Where(v => v > 0).DefaultIfEmpty(0).Min();
+                        double endMaxCell = last.Cells.Where(v => v > 0).DefaultIfEmpty(0).Max();
+                        double endDelta = after != null ? after.DeltaMv : last.DeltaMv;
+
+                        double bmsStart = before != null ? before.Temp : first.Temp;
+                        double bmsMax = run.Max(s => s.Temp);
+                        double bmsRise = Math.Round(bmsMax - bmsStart, 1);
+                        double cellTStart = before != null ? before.CellTempMax : first.CellTempMax;
+                        double cellTMax = run.Max(s => s.CellTempMax);
+                        double cellTRise = Math.Round(cellTMax - cellTStart, 1);
+
+                        string endState;
+                        if (after != null && after.BalMask == 0)
+                            endState = after.Current < -1.0 ? "abgebrochen (Entladung)" : "beendet (BAL=N)";
+                        else
+                            endState = "offen / Messfensterende";
+
+                        if (first.Voltage > 10 && first.Voltage < minStartV) minStartV = first.Voltage;
+                        if (bmsRise > maxBmsRise) maxBmsRise = bmsRise;
+                        sumDuration += Math.Max(durMin, stepFallback);
+
+                        sessions.Add(new
+                        {
+                            Date = d.ToString("yyyy-MM-dd"),
+                            Uid = g.Key,
+                            StartTime = first.Time.ToString("HH:mm"),
+                            EndTime = last.Time.ToString("HH:mm"),
+                            DurationMin = (int)durMin,
+                            Samples = run.Count,
+                            StartVoltage = Math.Round(first.Voltage, 2),
+                            MaxVoltage = Math.Round(run.Max(s => s.Voltage), 2),
+                            StartMaxCell = Math.Round(startMaxCell, 3),
+                            StartMinCell = Math.Round(startMinCell, 3),
+                            EndMaxCell = Math.Round(endMaxCell, 3),
+                            StartSoc = first.Soc,
+                            EndSoc = last.Soc,
+                            StartCurrent = Math.Round(first.Current, 1),
+                            EndCurrent = Math.Round(last.Current, 1),
+                            StartDeltaMv = Math.Round(first.DeltaMv, 0),
+                            EndDeltaMv = Math.Round(endDelta, 0),
+                            BmsTempStart = Math.Round(bmsStart, 1),
+                            BmsTempMax = Math.Round(bmsMax, 1),
+                            BmsTempRise = bmsRise,
+                            CellTempStart = Math.Round(cellTStart, 1),
+                            CellTempMax = Math.Round(cellTMax, 1),
+                            CellTempRise = cellTRise,
+                            MaxActiveCells = run.Max(s => Util.PopCount(s.BalMask)),
+                            ActiveCells = string.Join(", ", activeList),
+                            EndState = endState
+                        });
+                    }
+                }
+            }
+
+            return Json(new
+            {
+                HasBalInfo = hasAnyBalInfo,
+                Count = sessions.Count,
+                MinStartVoltage = minStartV < 999.0 ? (double?)Math.Round(minStartV, 2) : null,
+                AvgDurationMin = sessions.Count > 0 ? (double?)Math.Round(sumDuration / sessions.Count, 0) : null,
+                MaxBmsRise = maxBmsRise > -999.0 ? (double?)Math.Round(maxBmsRise, 1) : null,
+                Sessions = sessions
+            });
+        }
+
+        // Zeitverlauf eines Akkus an einem bestimmten Tag für die Balancing-Detailgrafik
+        public static string BalancingDetail(DateTime day, int uid)
+        {
+            var rows = DailyAnalyzer.ReadSamples(day)
+                .Where(s => s.Group * 100 + s.Id == uid)
+                .OrderBy(s => s.Time)
+                .Select(s => new
+                {
+                    T = s.Time.ToString("yyyy-MM-dd HH:mm:ss"),
+                    V = Math.Round(s.Voltage, 2),
+                    I = Math.Round(s.Current, 1),
+                    Soc = s.Soc,
+                    Delta = Math.Round(s.DeltaMv, 0),
+                    BmsT = Math.Round(s.Temp, 1),
+                    CellT = Math.Round(s.CellTempMax, 1),
+                    MaxCell = Math.Round(s.Cells.Where(c => c > 0).DefaultIfEmpty(0).Max(), 3),
+                    MinCell = Math.Round(s.Cells.Where(c => c > 0).DefaultIfEmpty(0).Min(), 3),
+                    BalCnt = Util.PopCount(s.BalMask),
+                    BalCells = Util.FormatBalMask(s.BalMask)
+                }).ToList();
+
+            return Json(new { Date = day.ToString("yyyy-MM-dd"), Uid = uid, Rows = rows });
+        }
+
+        // Verfügbare Tage mit Drift-Studien-Daten
+        public static string DriftDates()
+        {
+            return Json(new
+            {
+                Enabled = Settings.Current.DriftFocusEnabled,
+                Status = DriftFocusTracker.StatusText,
+                Dates = DriftRecorder.AvailableDates()
+            });
+        }
+
+        // Messdaten der Drift-Studie für einen Tag (data/drift/drift_JJJJ-MM-TT.csv)
+        public static string Drift(DateTime day)
+        {
+            string path = DriftRecorder.PathFor(day);
+            if (!File.Exists(path)) return Json(new { Exists = false, Date = day.ToString("yyyy-MM-dd"), Batteries = new object[0], Rows = new object[0] });
+
+            var rows = new List<object>();
+            var batMeta = new Dictionary<int, Tuple<string, string, int, double, int, int>>(); // Device, Fw, Count, MaxDelta, MinSoc, MaxSoc
+
+            using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+            using (var sr = new StreamReader(fs))
+            {
+                string line = sr.ReadLine(); // Header
+                while ((line = sr.ReadLine()) != null)
+                {
+                    var p = line.Split(';');
+                    if (p.Length < 16) continue;
+                    try
+                    {
+                        int grp = int.Parse(p[1]);
+                        int id = int.Parse(p[2]);
+                        int uid = grp * 100 + id;
+                        string dev = p[3];
+                        string fw = p[4];
+                        int soc = int.Parse(p[5]);
+                        double volt = double.Parse(p[6], CultureInfo.InvariantCulture);
+                        double curr = double.Parse(p[7], CultureInfo.InvariantCulture);
+                        double temp = double.Parse(p[8], CultureInfo.InvariantCulture);
+                        double cellTMax = double.Parse(p[10], CultureInfo.InvariantCulture);
+                        double cellMin = double.Parse(p[11], CultureInfo.InvariantCulture);
+                        double cellMax = double.Parse(p[12], CultureInfo.InvariantCulture);
+                        double delta = double.Parse(p[13], CultureInfo.InvariantCulture);
+                        string status = p[14];
+                        string bal = p[15];
+
+                        rows.Add(new
+                        {
+                            T = p[0],
+                            Uid = uid,
+                            Soc = soc,
+                            V = Math.Round(volt, 2),
+                            I = Math.Round(curr, 1),
+                            Temp = Math.Round(temp, 1),
+                            CellT = Math.Round(cellTMax, 1),
+                            CellMin = Math.Round(cellMin, 3),
+                            CellMax = Math.Round(cellMax, 3),
+                            Delta = Math.Round(delta, 0),
+                            Status = status,
+                            Bal = bal
+                        });
+
+                        Tuple<string, string, int, double, int, int> m;
+                        if (!batMeta.TryGetValue(uid, out m))
+                            batMeta[uid] = Tuple.Create(dev, fw, 1, delta, soc, soc);
+                        else
+                            batMeta[uid] = Tuple.Create(
+                                m.Item1 != "Unbekannt" ? m.Item1 : dev,
+                                m.Item2 != "Unbekannt" ? m.Item2 : fw,
+                                m.Item3 + 1,
+                                Math.Max(m.Item4, delta),
+                                Math.Min(m.Item5, soc),
+                                Math.Max(m.Item6, soc));
+                    }
+                    catch { }
+                }
+            }
+
+            var bats = batMeta.OrderBy(k => k.Key).Select(k => new
+            {
+                Uid = k.Key,
+                Device = k.Value.Item1,
+                Firmware = k.Value.Item2,
+                Count = k.Value.Item3,
+                MaxDelta = Math.Round(k.Value.Item4, 0),
+                MinSoc = k.Value.Item5,
+                MaxSoc = k.Value.Item6
+            }).ToList();
+
+            return Json(new { Exists = true, Date = day.ToString("yyyy-MM-dd"), Batteries = bats, Rows = rows });
         }
 
         // Lückenloser Tagesverlauf aus der Cerbo-Aufzeichnung
@@ -138,7 +376,6 @@ namespace PylontechDeluxe
             }
             else
             {
-                // Modbus: höchstens alle 8 Sekunden wirklich beim Cerbo nachfragen, viele Browser teilen sich den Zwischenspeicher
                 bool refresh = false;
                 lock (typeof(AnalysisApi))
                 {
