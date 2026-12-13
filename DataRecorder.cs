@@ -18,7 +18,7 @@ namespace PylontechDeluxe
 
         private static readonly string Header =
             "time;group;id;soc;voltage;current;temp;cellTempMax;cellMin;cellMax;deltaMv;soh;cycles;alarm;" +
-            string.Join(";", Enumerable.Range(1, 16).Select(i => "c" + i)) + ";cellTempMin";
+            string.Join(";", Enumerable.Range(1, 16).Select(i => "c" + i)) + ";cellTempMin;balCells";
 
         public static string SamplesDir { get { return Path.Combine(Settings.Current.DataDir, "samples"); } }
         public static string SamplePath(DateTime d) { return Path.Combine(SamplesDir, "samples_" + d.ToString("yyyy-MM-dd") + ".csv"); }
@@ -58,6 +58,7 @@ namespace PylontechDeluxe
                             if (b.Cells.TryGetValue(i, out v)) sb.Append(F(v, "F3"));
                         }
                         sb.Append(';').Append(F(b.CellTempMin, "F1"));
+                        sb.Append(';').Append(Util.FormatBalMask(b.BalancingMask));
                         sb.Append(Environment.NewLine);
                         written.Add(b.Uid);
                     }
