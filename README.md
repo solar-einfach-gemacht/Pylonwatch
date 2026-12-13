@@ -63,7 +63,7 @@ Wenn du statt eines fertigen Konsolen-Kabels ein normales Netzwerkkabel (Patchka
    [**ANLEITUNG**](docs/ANLEITUNG.md).
 2. Diesen **einen Befehl** im Terminal des Pi eingeben. Er lädt das passende Programm herunter, installiert es und richtet den Autostart ein:
    ```bash
-   curl -fsSL [https://github.com/solar-einfach-gemacht/PylonWatch/releases/latest/download/install.sh](https://github.com/solar-einfach-gemacht/PylonWatch/releases/latest/download/install.sh) | bash
+   curl -fsSL https://github.com/solar-einfach-gemacht/PylonWatch/releases/latest/download/install.sh | bash
    ```
 3. Im Browser **http://IP-Adresse-des-Pi:5000** öffnen, die USB-Adapter den Gruppen zuordnen. Fertig.
 
