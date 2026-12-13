@@ -20,8 +20,6 @@ namespace PylontechDeluxe
         }
 
         public static int PollingIntervalMs { get; set; } = 2000;
-
-        // Vorübergehend alles abfragen (Dashboard-Knopf "Live-Abfrage")
         public static DateTime LiveUntil { get; set; } = DateTime.MinValue;
 
         public static bool FullRead
@@ -29,13 +27,9 @@ namespace PylontechDeluxe
             get { return Settings.Current.PollMode != "Smart" || DateTime.Now < LiveUntil; }
         }
 
-        // Knopf "Jetzt auslesen": einmal alles lesen und speichern
         public static volatile bool ReadNowRequested = false;
-
-        // Weckt die Hauptschleife sofort auf (z. B. nach geänderten Einstellungen), ohne einen Komplettabruf auszulösen
         public static volatile bool WakeRequested = false;
 
-        // SOC kommt vom Cerbo (Modbus TCP) statt von den Akkus
         public static bool ModbusActive
         {
             get
@@ -51,13 +45,22 @@ namespace PylontechDeluxe
         private static int CurrentIntervalMs()
         {
             if (FullRead) return PollingIntervalMs;
-            // In den ersten 2 Minuten nach dem Start (bzw. nach geänderten Einstellungen) schnell nachfragen, bis der Cerbo den ersten SOC geliefert hat
-            if (ModbusActive && SystemSocReader.Time == DateTime.MinValue && (DateTime.Now - SystemSocReader.ResetTime).TotalSeconds < 120) return 5000;
-            if (ModbusActive && !SystemSocReader.Failing) return Settings.Current.ModbusPollSeconds * 1000;
-            return Settings.Current.LightPollSeconds * 1000;
+            int baseMs;
+            if (ModbusActive && SystemSocReader.Time == DateTime.MinValue && (DateTime.Now - SystemSocReader.ResetTime).TotalSeconds < 120)
+                baseMs = 5000;
+            else if (ModbusActive && !SystemSocReader.Failing)
+                baseMs = Settings.Current.ModbusPollSeconds * 1000;
+            else
+                baseMs = Settings.Current.LightPollSeconds * 1000;
+
+            if (DriftFocusTracker.IsAnyActive)
+            {
+                int focusMs = Math.Max(20, Settings.Current.DriftFocusIntervalSeconds) * 1000;
+                if (focusMs < baseMs) baseMs = focusMs;
+            }
+            return baseMs;
         }
 
-        /// <summary>Stellt sicher, dass für jeden konfigurierten Port (Settings.Ports) eine Verbindung besteht.</summary>
         public static List<string> ReconnectMissing()
         {
             var errors = new List<string>();
@@ -102,7 +105,6 @@ namespace PylontechDeluxe
             return errors;
         }
 
-        /// <summary>Speichert die Zuordnung Gruppe -> Port und verbindet.</summary>
         public static List<string> ApplyPorts(string[] ports)
         {
             var p = new string[3];
@@ -129,7 +131,7 @@ namespace PylontechDeluxe
         static void Main(string[] args)
         {
             Console.OutputEncoding = System.Text.Encoding.UTF8;
-            ThreadPool.SetMinThreads(32, 32);   // genug Threads, auch wenn die RS232-Abfragen längere Zeit warten
+            ThreadPool.SetMinThreads(32, 32);
             Console.WriteLine("Starte PylonWatch " + AppInfo.Version + " ...");
             Console.WriteLine("Daten werden gespeichert in: " + Settings.Current.DataDir);
 
@@ -175,28 +177,34 @@ namespace PylontechDeluxe
                     ReadNowRequested = false;
                     bool needInitial = active.Any(w => !w.InitialDone);
                     bool doPoll, full;
+                    bool systemDriftActive = false;
 
                     if (FullRead)
                     {
-                        doPoll = true; full = true;                      // Live-Modus / Live-Abfrage
+                        doPoll = true; full = true;
                     }
                     else if (ModbusActive && !SystemSocReader.Failing)
                     {
-                        // SOC vom Cerbo: RS232 nur im Messfenster, per Knopf oder für den allerersten Abruf
                         int soc = SystemSocReader.Value.HasValue ? (int)Math.Round(SystemSocReader.Value.Value) : -1;
                         var dec = soc >= 0 ? WindowTracker.Check("system", soc, DateTime.Now) : new WindowDecision { Allowed = false, IntervalMinutes = Settings.Current.SampleIntervalMinutes };
                         bool due = (DateTime.Now - lastFullRead).TotalSeconds >= Math.Max(15, dec.IntervalMinutes * 60 - 15);
-                        full = manual || (dec.Allowed && due);
+
+                        // Optionaler Drift-Fokus-Trigger über Cerbo (null RS232-Last bis zur Auslösung)
+                        if (soc >= 0 && Settings.Current.DriftFocusEnabled)
+                            systemDriftActive = DriftFocusTracker.CheckSystem(soc, SystemSocReader.LastDeltaMv, DateTime.Now);
+                        bool driftDue = systemDriftActive && (DateTime.Now - lastFullRead).TotalSeconds >= Math.Max(20, Settings.Current.DriftFocusIntervalSeconds - 5);
+
+                        full = manual || (dec.Allowed && due) || driftDue;
                         doPoll = full || needInitial;
                     }
                     else
                     {
-                        doPoll = true; full = manual;                    // Sparmodus über RS232 (oder Modbus ausgefallen)
+                        doPoll = true; full = manual;
                     }
 
                     if (doPoll)
                     {
-                        Task.WaitAll(active.Select(w => Task.Factory.StartNew(() => w.Poll(full), TaskCreationOptions.LongRunning)).ToArray());   // eigene Threads: blockieren den Webserver nicht
+                        Task.WaitAll(active.Select(w => Task.Factory.StartNew(() => w.Poll(full), TaskCreationOptions.LongRunning)).ToArray());
                         if (full || needInitial) lastFullRead = DateTime.Now;
 
                         var all = active
@@ -204,8 +212,9 @@ namespace PylontechDeluxe
                             .OrderBy(b => b.Group).ThenBy(b => b.Id)
                             .ToList();
                         WebRenderer.UpdateData(all);
-                        DataRecorder.Record(all, manual);   // Messwerte speichern (Knopf = sofort, ohne Wartezeit)
-                        LiveMonitor.Check(all);             // Sofort-Warnungen
+                        DataRecorder.Record(all, manual);
+                        DriftRecorder.Process(all, systemDriftActive);
+                        LiveMonitor.Check(all);
                     }
                 }
 
@@ -221,7 +230,6 @@ namespace PylontechDeluxe
 
         static void OpenDashboardApp()
         {
-            // Nur auf Windows mit Bildschirm. Auf dem Raspberry Pi (Linux) wird das Dashboard im Browser geöffnet.
             if (!Platform.IsWindows) return;
             string url = "http://localhost:" + Settings.Current.WebPort + "/";
             try { Process.Start(new ProcessStartInfo { FileName = "msedge", Arguments = $"--app={url}", UseShellExecute = true }); }
