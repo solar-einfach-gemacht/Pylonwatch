@@ -6,9 +6,12 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Versionsnummer (z. B. 1.0.0)'
+        description: 'Versionsnummer für neues Release (z. B. 1.1.2)'
         required: true
-        default: '1.0.0'
+        default: '1.1.2'
+
+permissions:
+  contents: write
 
 jobs:
   build:
@@ -25,7 +28,8 @@ jobs:
       - name: Version bestimmen
         id: ver
         run: |
-          VERSION="${{ github.event.inputs.version || '1.0.0' }}"
+          VERSION="${{ github.event.inputs.version || '0.0.0-dev' }}"
+          VERSION="${VERSION#v}"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "Baue PylonWatch Version $VERSION"
 
@@ -47,6 +51,7 @@ jobs:
               -p:Version="$VERSION" \
               -o "$OUT"
             echo "$VERSION" > "$OUT/VERSION.txt"
+            chmod +x "$OUT/PylonWatch" 2>/dev/null || true
             chmod +x "$OUT/PylontechDeluxe"
             tar -czf "dist/$ARCHIVE" -C "$OUT" .
           }
@@ -78,3 +83,22 @@ jobs:
         with:
           name: PylonWatch-Release-Dateien
           path: dist/*
+
+      - name: Release automatisch auf GitHub veröffentlichen
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION="${{ steps.ver.outputs.version }}"
+          TAG="v$VERSION"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG existiert bereits – aktualisiere Dateien..."
+            gh release upload "$TAG" dist/* --clobber
+          else
+            echo "Erstelle neues Release $TAG..."
+            gh release create "$TAG" dist/* \
+              --target "${{ github.sha }}" \
+              --title "PylonWatch $TAG" \
+              --generate-notes \
+              --latest
+          fi
